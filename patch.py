@@ -844,7 +844,13 @@ def worker_sign(src):
     if "SignatureRestorer.restore(" in m:
         return src
     hits = list(re.finditer(r"^([ \t]*)keystoreManager\.sign\(([^\n]*)\)[ \t]*$", m, re.M))
-    if len(hits) != 1 or not re.search(r"\bval\s+inputFile\b", m) or "SplitApkPreparer" not in m:
+    if "SplitArchive.isSplitArchive(" in m:
+        split_cls = "SplitArchive"
+    elif "SplitApkPreparer" in m:
+        split_cls = "SplitApkPreparer"
+    else:
+        return None
+    if len(hits) != 1 or not re.search(r"\bval\s+inputFile\b", m):
         return None
     h = hits[0]
     ind = h.group(1)
@@ -885,7 +891,7 @@ def worker_sign(src):
 
     lines = [
         "if (skipSigning) {",
-        "    if (SplitApkPreparer.isSplitArchive(inputFile)) {",
+        "    if (%s.isSplitArchive(inputFile)) {" % split_cls,
         '        args.logger.warn("Signing skipped, but the input was a split bundle: merging already cleared the original META-INF, so there is nothing to restore")',
     ]
     if not in_place:
