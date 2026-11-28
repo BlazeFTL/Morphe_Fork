@@ -5,7 +5,6 @@
 
 package app.morphe.manager.domain.batch
 
-import android.content.pm.PackageInfo
 import android.os.Build
 import android.util.Log
 import app.morphe.manager.data.platform.Filesystem
@@ -31,6 +30,7 @@ import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.repository.PatchSelectionRepository
 import app.morphe.manager.domain.selection.SavedPatchConfiguration
 import app.morphe.manager.patcher.patch.ApkArchitectureResolver
+import app.morphe.manager.patcher.patch.ApkFormFactorResolver
 import app.morphe.manager.patcher.patch.PatchBundleInfo
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.contributingAt
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.toPatchSelection
@@ -73,6 +73,13 @@ internal suspend fun BatchApkSource.apkArchitecture() = when (this) {
     is BatchApkSource.UserFile -> ApkArchitectureResolver.resolve(file)
     is BatchApkSource.Installed ->
         ApkArchitectureResolver.resolve((listOf(apkPath) + splitPaths).map(::File))
+}
+
+/** Build of its app an item is patched from, see [ApkFormFactorResolver]. */
+internal suspend fun BatchApkSource.formFactor() = when (this) {
+    is BatchApkSource.SavedOriginal -> ApkFormFactorResolver.resolve(file)
+    is BatchApkSource.UserFile -> ApkFormFactorResolver.resolve(file)
+    is BatchApkSource.Installed -> ApkFormFactorResolver.resolve(File(apkPath))
 }
 
 /**
@@ -311,7 +318,7 @@ class BatchPlanResolver(
         // A chosen source is the only one the app is patched from, and the version warnings
         // are its own
         val bundles = patchBundleRepository.resolvingBundleInfo(
-            packageName, source.version, source.versionCode, chosenBundleUid
+            packageName, source.version, source.versionCode, { source.formFactor() }, chosenBundleUid
         )
 
         // Asked of the bundles the APK is being resolved against rather than of the version
@@ -404,7 +411,8 @@ class BatchPlanResolver(
         patchNames = patches.mapTo(mutableSetOf()) { it.name },
         renamingPatchNames = patches
             .filter { it.declaresPackageName }
-            .mapTo(mutableSetOf()) { it.name }
+            .mapTo(mutableSetOf()) { it.name },
+        otherBuildPatchNames = otherBuildPatches
     )
 
     /**
@@ -547,12 +555,12 @@ class BatchPlanResolver(
      * base entry while the queue keeps working with the archive the user actually attached.
      */
     private fun readApk(apk: File, attachedTo: File): AttachedApk {
-        val info: PackageInfo? = pm.getPackageInfo(apk)
+        val identity = pm.getApkIdentity(apk)
         return AttachedApk(
             file = attachedTo,
-            packageName = info?.packageName,
-            version = info?.versionName?.takeUnless { it.isBlank() } ?: UNSPECIFIED_VERSION,
-            versionCode = info?.let { pm.getVersionCode(it) },
+            packageName = identity?.packageName,
+            version = identity?.versionName?.takeUnless { it.isBlank() } ?: UNSPECIFIED_VERSION,
+            versionCode = identity?.versionCode,
             signatureHashes = pm.getApkFileSignatureHashes(apk)
         )
     }
@@ -578,11 +586,11 @@ class BatchPlanResolver(
     private suspend fun savedOriginalSource(packageName: String): BatchApkSource.SavedOriginal? {
         val record = originalApkRepository.get(packageName) ?: return null
         val file = File(record.filePath).takeIf { it.exists() } ?: return null
-        val info = pm.getPackageInfo(file)
+        val identity = pm.getApkIdentity(file)
         return BatchApkSource.SavedOriginal(
             file = file,
-            version = info?.versionName?.takeUnless { it.isBlank() } ?: record.version,
-            versionCode = info?.let { pm.getVersionCode(it) }
+            version = identity?.versionName?.takeUnless { it.isBlank() } ?: record.version,
+            versionCode = identity?.versionCode
         )
     }
 

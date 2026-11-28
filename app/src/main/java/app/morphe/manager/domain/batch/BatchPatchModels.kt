@@ -117,10 +117,14 @@ enum class BatchItemState {
 /**
  * The patched APK a successful run kept, with what it is named by once it leaves the manager:
  * the same name the single-app flow gives a build, see [app.morphe.manager.util.exportData].
+ *
+ * @param kept whether a copy outlives the run in the patched APK list, rather than only the
+ * workspace file the next run drops.
  */
 data class PatchedBuild(
     val file: File,
-    val exportData: ApkExportData
+    val exportData: ApkExportData,
+    val kept: Boolean
 ) {
     val exportFileName get() = ExportNameFormatter.format(exportData)
 }
@@ -136,13 +140,16 @@ enum class BatchInstallOutcome { INSTALLED, FAILED }
  *   the user deselected.
  * @param renamingPatchNames Those of [patchNames] that build the app under a package name of
  *   their own, which is what a run needs to know to tell a copy of the app from the app itself.
+ * @param otherBuildPatchNames Patches the source has for other builds of the app, see
+ *   [app.morphe.manager.patcher.patch.PatchBundleInfo.Scoped.otherBuildPatches].
  */
 data class BatchBundleRef(
     val uid: Int,
     val name: String,
     val version: String?,
     val patchNames: Set<String>,
-    val renamingPatchNames: Set<String>
+    val renamingPatchNames: Set<String>,
+    val otherBuildPatchNames: Set<String> = emptySet()
 )
 
 /**

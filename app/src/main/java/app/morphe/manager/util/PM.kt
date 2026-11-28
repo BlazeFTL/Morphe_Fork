@@ -27,8 +27,11 @@ import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.content.pm.PackageInfoCompat
+import app.morphe.manager.domain.apk.ApkIdentity
 import app.morphe.manager.domain.apk.ApkSignatureCache
+import app.morphe.patcher.apk.ApkManifest
 import app.morphe.patcher.apk.ApkUtils
+import app.morphe.patcher.patch.FormFactor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.koin.core.component.KoinComponent
@@ -103,6 +106,33 @@ class PM(
         return pkgInfo
     }
 
+    /**
+     * Package and version of [file] from [packageInfo], or from its manifest when the platform
+     * refuses it for requiring a newer Android.
+     *
+     * @param resolveLabel Whether a read of the manifest also looks up [ApkIdentity.label].
+     */
+    fun getApkIdentity(
+        file: File,
+        packageInfo: PackageInfo? = getPackageInfo(file),
+        resolveLabel: Boolean = false
+    ): ApkIdentity? =
+        packageInfo?.let { ApkIdentity(it.packageName, it.versionName, getVersionCode(it)) }
+            ?: newerSdkApkIdentity(file, resolveLabel)
+
+    // Only an APK held back by its minimum Android version is read past the platform, so any other
+    // file the platform refuses is still not taken for an app
+    private fun newerSdkApkIdentity(file: File, resolveLabel: Boolean): ApkIdentity? {
+        val manifest = try {
+            ApkManifest.of(file, resolveLabel)
+        } catch (_: Exception) {
+            return null
+        }
+        val minSdk = manifest.minSdkVersion ?: return null
+        if (minSdk <= Build.VERSION.SDK_INT) return null
+        return ApkIdentity(manifest.packageName, manifest.versionName, manifest.versionCode, manifest.label)
+    }
+
     /** [getPackageInfo] of [file], failing when the archive cannot be read as an app. */
     fun requirePackageInfo(file: File): PackageInfo =
         checkNotNull(getPackageInfo(file)) { "Failed to load application info" }
@@ -121,9 +151,24 @@ class PM(
 
     fun getVersionCode(packageInfo: PackageInfo) = PackageInfoCompat.getLongVersionCode(packageInfo)
 
-    fun canLaunch(pkg: String) = app.packageManager.getLaunchIntentForPackage(pkg) != null
+    /** The device this is, told by the same features an APK's own form factor is read from. */
+    fun deviceFormFactor(): FormFactor = with(app.packageManager) {
+        when {
+            hasSystemFeature(PackageManager.FEATURE_WATCH) -> FormFactor.WEARABLE
+            hasSystemFeature(PackageManager.FEATURE_AUTOMOTIVE) -> FormFactor.AUTOMOTIVE
+            hasSystemFeature(PackageManager.FEATURE_LEANBACK) -> FormFactor.TV
+            else -> FormFactor.MOBILE
+        }
+    }
 
-    fun launch(pkg: String) = app.packageManager.getLaunchIntentForPackage(pkg)?.let {
+    // A TV build opens only from the TV launcher, yet a phone can still start it
+    private fun launchIntent(pkg: String) = with(app.packageManager) {
+        getLaunchIntentForPackage(pkg) ?: getLeanbackLaunchIntentForPackage(pkg)
+    }
+
+    fun canLaunch(pkg: String) = launchIntent(pkg) != null
+
+    fun launch(pkg: String) = launchIntent(pkg)?.let {
         it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         app.startActivity(it)
     }
@@ -408,7 +453,7 @@ fun ByteArray.sha256Fingerprint(): String = MessageDigest.getInstance("SHA-256")
 
 /**
  * A short form of a [sha256Fingerprint] for people to compare, its first 8 bytes in groups of
- * four. The same form PatchBundleSignature.fingerprint gives a patch bundle key, which hashes
+ * four. The same form `PatchBundleSignature.fingerprint` gives a patch bundle key, which hashes
  * the key itself first, so the two read alike side by side.
  */
 fun shortFingerprint(fingerprint: String): String = fingerprint.take(16).chunked(4).joinToString(" ")

@@ -27,6 +27,7 @@ import app.morphe.manager.patcher.worker.PatcherWorker
 import app.morphe.manager.service.ForegroundWork
 import app.morphe.manager.ui.model.PatchRunProgress
 import app.morphe.manager.ui.model.SelectedApp
+import app.morphe.manager.ui.model.builtConfigurationKey
 import app.morphe.manager.util.ApkExportData
 import app.morphe.manager.util.AppCoroutineScope
 import app.morphe.manager.util.CompletionSound
@@ -35,6 +36,7 @@ import app.morphe.manager.util.PM
 import app.morphe.manager.util.PatchSelection
 import app.morphe.manager.util.PatchSelectionUtils.sanitizeForPatcher
 import app.morphe.manager.util.exportData
+import app.morphe.patcher.apk.SplitArchive
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.Json
@@ -756,8 +758,8 @@ class BatchPatchCoordinator(
     /** Whether the source needs merging, known before it is copied into the workspace. */
     private fun BatchApkSource.isSplitArchive(): Boolean = when (this) {
         is BatchApkSource.Installed -> isSplit
-        is BatchApkSource.SavedOriginal -> SplitApkPreparer.isSplitArchive(file)
-        is BatchApkSource.UserFile -> SplitApkPreparer.isSplitArchive(file)
+        is BatchApkSource.SavedOriginal -> SplitArchive.isSplitArchive(file)
+        is BatchApkSource.UserFile -> SplitArchive.isSplitArchive(file)
     }
 
     /** Deletes the copy [materialize] made of an installed app, the only input the queue owns. */
@@ -792,9 +794,7 @@ class BatchPatchCoordinator(
         if (!mergedApkKept) saveOriginalApk(item, selectedApp, version)
 
         val isClone = item.producesCloneAs(currentPackageName)
-        // A configuration belongs to the card it was built from, which is the app itself unless
-        // the run produced a copy, whatever package name the patches settled on
-        val configurationKey = if (isClone) currentPackageName else item.configurationKey
+        val configurationKey = builtConfigurationKey(item.packageName, currentPackageName, isClone)
 
         // Only an APK that cannot be read leaves the build to be named after the queued app
         val exportData = patchedInfo?.let { pm.exportData(it, item.patchSources, isClone, item.version) }
@@ -816,13 +816,14 @@ class BatchPatchCoordinator(
             // Options simple mode keeps on its preference screen stay there, rather than replacing
             // the ones saved for the sources they name
             options = item.options.takeIf { item.selectedByHand },
-            seenPatches = item.bundles.associate { it.uid to it.patchNames }
+            seenPatches = item.bundles.associate { it.uid to it.patchNames },
+            otherBuildPatches = item.bundles.associate { it.uid to it.otherBuildPatchNames }
         )
 
         if (!prefs.savePatchedApks.get()) {
             // Retention is off, so the patched APK only lives long enough for the summary
             // to install it and is dropped together with the workspace
-            return@withContext PatchedBuild(outputFile, exportData)
+            return@withContext PatchedBuild(outputFile, exportData, kept = false)
         }
 
         val retained = fs.getPatchedAppFile(currentPackageName, version)
@@ -846,7 +847,7 @@ class BatchPatchCoordinator(
             item.selection
         )
 
-        PatchedBuild(stored, exportData)
+        PatchedBuild(stored, exportData, kept = stored != outputFile)
     }
 
     /**
