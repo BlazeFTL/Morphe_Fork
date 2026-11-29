@@ -14,7 +14,6 @@ import android.app.Application
 import android.database.SQLException
 import android.util.Log
 import androidx.annotation.StringRes
-import app.morphe.manager.BuildConfig
 import app.morphe.manager.R
 import app.morphe.manager.data.platform.NetworkInfo
 import app.morphe.manager.data.redux.Action
@@ -39,6 +38,7 @@ import app.morphe.manager.patcher.patch.formFactorsOf
 import app.morphe.manager.ui.screen.shared.UserMessages
 import app.morphe.manager.ui.viewmodel.BundleSnapshot
 import app.morphe.manager.util.*
+import app.morphe.patcher.currentPatcherVersion
 import app.morphe.patcher.patch.FormFactor
 import io.ktor.client.plugins.ResponseException
 import kotlinx.collections.immutable.PersistentMap
@@ -534,7 +534,7 @@ class PatchBundleRepository(
             val ready = state as? BundleState.Ready ?: return@dispatchAction state
             val nameChanges = ready.sources.mapNotNull { (_, src) ->
                 if (!src.isNameOutOfDate) return@mapNotNull null
-                val newName = src.patchBundle?.manifestAttributes?.name?.takeIf { it != src.name }
+                val newName = src.patchBundle?.manifest?.name?.takeIf { it != src.name }
                     ?: return@mapNotNull null
 
                 src.uid to newName
@@ -602,26 +602,26 @@ class PatchBundleRepository(
             try {
                 src.uid to PatchBundleInfo.Global(
                     name = src.displayTitle,
-                    version = bundle.manifestAttributes?.version,
+                    version = bundle.manifest?.version,
                     uid = src.uid,
                     enabled = src.enabled,
                     patches = readPatches(src.uid, src.patchesJarFile, bundle),
-                    patcherVersion = bundle.manifestAttributes?.patcherVersion,
+                    patcherVersion = bundle.manifest?.patcherVersion,
+                    requiresNewerPatcher = bundle.manifest?.requiresNewerPatcher() == true,
                 )
             } catch (error: Throwable) {
                 failures += src.uid to error
-                val requiredPatcher = bundle.manifestAttributes?.patcherVersion
                 if (error is PatchBundleHeldBackException) {
                     // The bundle took the process down with it, so the launch it would break is
                     // worth more than the patches it carries
                     Log.e(LOG_TAG, "Held back bundle ${src.name}", error)
-                } else if (requiredPatcher != null && isPatcherOutdated(requiredPatcher)) {
+                } else if (bundle.manifest?.requiresNewerPatcher() == true) {
                     // Loading fails with linkage errors when the bundle uses patcher APIs this
                     // manager does not have. Spell it out so logs are not just a NoSuchMethodError
                     Log.e(
                         LOG_TAG,
-                        "Failed to load bundle ${src.name}: it requires patcher $requiredPatcher, " +
-                                "but this manager ships ${BuildConfig.PATCHER_VERSION}. Update the manager",
+                        "Failed to load bundle ${src.name}: it requires patcher ${bundle.manifest?.patcherVersion}, " +
+                                "but this manager ships ${currentPatcherVersion.orEmpty()}. Update the manager",
                         error
                     )
                 } else {
@@ -1218,7 +1218,7 @@ class PatchBundleRepository(
                     }
 
                     val manifestName = runCatching {
-                        PatchBundle(tempFile.absolutePath).manifestAttributes?.name
+                        PatchBundle(tempFile.absolutePath).manifest?.name
                     }.getOrNull()?.takeUnless { it.isBlank() }
 
                     val uid = targetUid ?: localUidOf(precomputedDigest)
@@ -1935,7 +1935,7 @@ class PatchBundleRepository(
                 updated.forEach { (src, downloadResult) ->
                     if (dao.getProps(src.uid) == null) return@forEach
                     val rawName = runCatching {
-                        PatchBundle(src.patchesJarFile.absolutePath).manifestAttributes?.name
+                        PatchBundle(src.patchesJarFile.absolutePath).manifest?.name
                     }.getOrNull()?.trim().takeUnless { it.isNullOrBlank() } ?: src.name
                     val name = if (src.uid == DEFAULT_SOURCE_UID) rawName else ensureUniqueName(rawName, src.uid)
                     val now = System.currentTimeMillis()

@@ -6,7 +6,7 @@
 package app.morphe.manager.domain.batch
 
 import app.morphe.manager.domain.bundles.BundledAppTarget
-import app.morphe.manager.util.compareVersions
+import app.morphe.patcher.patch.compareVersions
 
 /**
  * Versions the automatic pass may ask for [item], from the sources it is patched from. Their order
@@ -66,9 +66,6 @@ internal fun BatchPatchItem.autoDownloadWanted(
     // over it while the version itself is the newest one
     if (state != BatchItemState.VERSION_MISMATCH) return false
 
-    val codes = newest.buildCodes
-    val versionCode = source.versionCode
-    return codes != null &&
-            versionCode != null &&
-            versionCode.toInt() !in codes
+    val versionCode = source.versionCode ?: return false
+    return !newest.target.supports(newest.target.version, versionCode)
 }
