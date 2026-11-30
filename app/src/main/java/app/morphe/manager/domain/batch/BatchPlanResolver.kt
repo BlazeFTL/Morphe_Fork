@@ -17,6 +17,7 @@ import app.morphe.manager.domain.apk.LocalApkSources
 import app.morphe.manager.domain.apk.apkSignatureCheck
 import app.morphe.manager.domain.bundles.AppVersionCatalog
 import app.morphe.manager.domain.bundles.BundledAppTarget
+import app.morphe.manager.domain.bundles.forBuild
 import app.morphe.manager.domain.bundles.supportedFor
 import app.morphe.manager.domain.bundles.versionStatus
 import app.morphe.manager.domain.installer.InstallerManager
@@ -44,6 +45,7 @@ import app.morphe.manager.util.Options
 import app.morphe.manager.util.PM
 import app.morphe.manager.util.PatchSelection
 import app.morphe.manager.util.PatchSelectionUtils.applyAvailability
+import app.morphe.manager.util.bundleVersions
 import app.morphe.manager.util.validateOptionPaths
 import app.morphe.manager.util.withoutFailingPaths
 import app.morphe.patcher.patch.ApkArchitecture
@@ -231,9 +233,7 @@ class BatchPlanResolver(
 
         installedAppRepository.getAll().first()
             .filter { installed ->
-                val storedVersions = installedAppRepository
-                    .getBundleVersionsForApp(installed.currentPackageName)
-                storedVersions.any { (uid, storedVersion) ->
+                installed.bundleVersions.any { (uid, storedVersion) ->
                     val currentVersion = currentVersions[uid] ?: return@any false
                     storedVersion != null && storedVersion != currentVersion
                 }
@@ -395,7 +395,10 @@ class BatchPlanResolver(
             // An unsupported version already has a warning of its own, which tells the same story
             newerVersion = if (versionMismatch) null else versionStatus(
                 installedVersion = source.version.takeUnless { it == UNSPECIFIED_VERSION },
-                supported = compatibleVersions.supportedFor(contributing.mapTo(HashSet()) { it.uid }),
+                // Measured against the build the bundles were narrowed to, if they were
+                supported = compatibleVersions
+                    .forBuild(contributing.firstNotNullOfOrNull { it.formFactor })
+                    .supportedFor(contributing.mapTo(HashSet()) { it.uid }),
                 ignoredVersion = homeAppButtonPrefs.ignoredVersions.value[packageName]
             )?.takeIf { it.isBehind }?.supportedVersion,
             unreadableOptionPaths = unreadablePaths,
@@ -496,7 +499,7 @@ class BatchPlanResolver(
                 .getOrDefault(emptyMap())
         }
 
-        return savedConfiguration.options(configurationKey, bundles).options
+        return savedConfiguration.options(configurationKey, bundles)
     }
 
     /**
