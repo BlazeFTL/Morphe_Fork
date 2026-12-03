@@ -114,10 +114,16 @@ jobs:
           org.gradle.vfs.watch=false
           EOF
 
+      - name: Setup signing key
+        run: cp patcher/ci.keystore source/app/keystore.jks
+
       - name: Build release APK
         working-directory: source
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          KEYSTORE_PASSWORD: morphefork
+          KEYSTORE_ENTRY_ALIAS: morphefork
+          KEYSTORE_ENTRY_PASSWORD: morphefork
           EXTRA: ${{ inputs.no_r8 && '-PnoProguard' || '' }}
         run: ./gradlew assembleRelease $EXTRA --build-cache
 
