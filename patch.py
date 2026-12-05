@@ -1699,9 +1699,22 @@ def pin_order(src):
     m = mask(src)
     if re.search(r"\bpins\.pinnedFirst\s*\(", m):
         return src
-    rx = (r"(val\s+orderedSources\s*=\s*remember\()localOrder,\s*sources,\s*sourceSortMode(\)\s*\{[ \t]*\n)"
-          r"([ \t]*)sources\.sortedForSourceSort\(sourceSortMode,\s*localOrder\)[ \t]*\n")
+    rx = (r"(val\s+visibleSources\s*=\s*remember\()([^()\n]*)(\)\s*\{[ \t]*\n)"
+          r"([ \t]*)(list\.arrange\([^\n]*\))[ \t]*\n")
     hits = list(re.finditer(rx, m))
+    if len(hits) == 1:
+        h = hits[0]
+        ind = h.group(4)
+        call = src[h.start(5):h.end(5)]
+        new = (h.group(1) + h.group(2) + ", pins, state.isReordering" + h.group(3)
+               + ind + "val arranged = " + call + "\n"
+               + ind + "// Pinned sources lead, except while reordering, where a drag moves list positions,\n"
+               + ind + "// and while searching, where the results are ranked by relevance\n"
+               + ind + "if (state.isReordering || search.isFiltering) arranged else pins.pinnedFirst(arranged)\n")
+        return src[:h.start()] + new + src[h.end():]
+    legacy = (r"(val\s+orderedSources\s*=\s*remember\()localOrder,\s*sources,\s*sourceSortMode(\)\s*\{[ \t]*\n)"
+              r"([ \t]*)sources\.sortedForSourceSort\(sourceSortMode,\s*localOrder\)[ \t]*\n")
+    hits = list(re.finditer(legacy, m))
     if len(hits) != 1:
         return None
     h = hits[0]
@@ -1719,10 +1732,11 @@ def pin_alphabet(src):
     if len(hits) != 1:
         return None
     e = hits[0].end()
-    if re.match(r"\s*orderedSources\.none\b", m[e:]):
+    if re.match(r"\s*(?:orderedSources|visibleSources)\.none\b", m[e:]):
         return src
+    listed = "visibleSources" if re.search(r"\bval\s+visibleSources\b", m) else "orderedSources"
     # The rail reads positions off a list in name order, which pinned sources at the top break
-    return src[:e] + " orderedSources.none { pins.isPinned(it) } &&" + src[e:]
+    return src[:e] + " " + listed + ".none { pins.isPinned(it) } &&" + src[e:]
 
 
 def pin_actions_class(src):
@@ -1859,15 +1873,29 @@ def pin_a11y(src):
     return out[:e] + "\n" + ind + "val pinnedState = stringResource(R.string.sources_management_source_pinned)" + out[e:]
 
 
-def sources_pin(src):
-    """Pin button left of the disable button and a pin mark on the card; pinned sources lead the list."""
+def _run_steps(src, steps):
     out = src
-    for step in (pin_state, pin_order, pin_alphabet, pin_actions_class, pin_actions_call, pin_button,
-                 pin_header_param, pin_header_call, pin_header_mark, pin_a11y):
+    for step in steps:
         out = step(out)
         if out is None:
             return None
     return out
+
+
+def sources_pin_page(src):
+    """Pinned sources lead the list; the card actions get the pin state and toggle."""
+    return _run_steps(src, (pin_state, pin_order, pin_alphabet, pin_actions_call))
+
+
+def sources_pin_card(src):
+    """Pin button left of the disable button and a pin mark on the card."""
+    return _run_steps(src, (pin_actions_class, pin_button, pin_header_param, pin_header_call,
+                            pin_header_mark, pin_a11y))
+
+
+def sources_pin(src):
+    """Both halves, for a checkout that keeps the page and its card in one file."""
+    return _run_steps(src, (sources_pin_page, sources_pin_card))
 
 
 # ---------------------------------------------------------------- workspace
@@ -2948,6 +2976,7 @@ def build_plan(ws):
             problems.append("cannot locate HostEvents (patcher log STDIO printer)")
     selext = locate("PatchSelectionUtils", r"\bobject\s+PatchSelectionUtils\b", P + "util/PatchSelectionExtensions.kt")
     srcpage = locate("SourcesPageContent", r"\bfun\s+SourcesPageContent\s*\(", P + "ui/screen/sources/SourcesPage.kt")
+    srccard = locate("BundleManagementCard", r"\bfun\s+BundleManagementCard\s*\(", P + "ui/screen/sources/SourceCard.kt")
     addpanel = locate("AddSourcePanel", r"\bfun\s+AddSourcePanel\s*\(", P + "ui/screen/sources/AddSourcePanel.kt")
     # The sources tour points at the add source button, which now floats beside the pill
     tour_state = ws.find(r"\bclass\s+OnboardingState\b", P + "ui/screen/home/OnboardingShowcase.kt")
@@ -3111,19 +3140,27 @@ def build_plan(ws):
         ("page header searchFirst param", phead_param, False),
         ("page header searchFirst pass-through", phead_pass, False),
     ]))
-    plan.append((str(srcpage.relative_to(ws.root)), srcpage, [
+    page_edits = [
         ("sources header search first", sources_search_first, False),
         ("sources header add button landscape only", sources_add_landscape, False),
         ("import isLandscape", imp(land_pkg + ".isLandscape"), False),
     ] + ([
         ("sources sort and filter as a dropdown", sources_sort_dropdown, True),
         ("import ListOptionsMenuButton", imp(package_of(ws.get(pill)) + ".ListOptionsMenuButtons"), False),
-    ] if symbols else []) + ([
-        ("sources pin button and pinned-first order", sources_pin, False),
+    ] if symbols else [])
+    pin_imports = [
         ("import pinned source icons", imp("com.composables.icons.materialsymbols.roundedfilled.*"), False),
         ("import rounded icons", imp("com.composables.icons.materialsymbols.rounded.*"), False),
         ("import ActionPillColors", imp(package_of(ws.get(pill)) + ".ActionPillColors"), False),
-    ] if symbols else [])))
+    ]
+    if symbols and srccard == srcpage:
+        page_edits += [("sources pin button and pinned-first order", sources_pin, False)] + pin_imports
+    elif symbols:
+        page_edits += [("sources pinned-first order", sources_pin_page, False)]
+    plan.append((str(srcpage.relative_to(ws.root)), srcpage, page_edits))
+    if symbols and srccard != srcpage:
+        plan.append((str(srccard.relative_to(ws.root)), srccard,
+                     [("sources pin button and pin mark", sources_pin_card, False)] + pin_imports))
     plan.append((str(addpanel.relative_to(ws.root)), addpanel, [("add source panel full screen", add_panel_full, False)]))
     host_path = host_ext[0]
     ws.ensure(host_path)
