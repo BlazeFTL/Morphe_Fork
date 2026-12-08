@@ -40,6 +40,7 @@ import app.morphe.manager.R
 import app.morphe.manager.data.room.apps.installed.trackingKey
 import app.morphe.manager.domain.batch.*
 import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.usesPrerelease
+import app.morphe.manager.ui.model.AppChangelogRequest
 import app.morphe.manager.ui.screen.home.*
 import app.morphe.manager.ui.screen.patcher.ExpertPatchingInProgress
 import app.morphe.manager.ui.screen.patcher.PatcherErrorDialog
@@ -52,8 +53,7 @@ import app.morphe.manager.ui.screen.patcher.rememberDisplayedPatchProgress
 import app.morphe.manager.ui.screen.settings.system.InstallerFlowDialogs
 import app.morphe.manager.ui.screen.settings.system.PrePatchInstallerDialog
 import app.morphe.manager.ui.screen.shared.*
-import app.morphe.manager.ui.screen.sources.BundleChangelogHost
-import app.morphe.manager.ui.screen.sources.BundleChangelogRequest
+import app.morphe.manager.ui.screen.sources.AppChangelogHost
 import app.morphe.manager.ui.viewmodel.BatchPatcherViewModel
 import app.morphe.manager.ui.viewmodel.HomeApps
 import app.morphe.manager.ui.viewmodel.InstallQueueRequest
@@ -83,7 +83,6 @@ fun BatchPatcherScreen(
     onDeclineTour: () -> Unit = {},
     viewModel: BatchPatcherViewModel = koinViewModel(),
     installViewModel: InstallViewModel = koinViewModel(),
-    onAppStateChanged: (String) -> Unit = {},
     onBackgroundSpeedChange: (Float) -> Unit = {},
     onPatchingCompleted: () -> Unit = {},
     onOpenGames: (() -> Unit)? = null
@@ -118,30 +117,8 @@ fun BatchPatcherScreen(
     )
 
     val current = state
-    // Apps already on the device drop out, so "Install all" means what is left and a card
-    // that is done stops offering the button. One list drives both
-    // Keyed by item rather than by package: an app queued in several cloned copies produces one
-    // request per copy, and they all share the package name they were cloned from
-    val installRequestsByItem: Map<String, InstallQueueRequest> = remember(current?.items) {
-        current?.patchedItems.orEmpty().mapNotNull { item ->
-            if (item.installOutcome == BatchInstallOutcome.INSTALLED) return@mapNotNull null
-            val file = item.patchedBuild?.file ?: return@mapNotNull null
-            item.id to InstallQueueRequest(
-                file = file,
-                appName = item.appName,
-                originalPackageName = item.packageName,
-                builtForMount = item.useMount,
-                onPersistApp = { packageName, installType ->
-                    viewModel.persistInstalled(item, packageName, installType)
-                },
-                onInstalled = { installedPackage ->
-                    viewModel.markInstalled(item.id, installedPackage)
-                    onAppStateChanged(installedPackage)
-                },
-                onFailed = { message -> viewModel.markInstallFailed(item.id, message) }
-            )
-        }.toMap()
-    }
+    // One list drives both "Install all" and the button of each card
+    val installRequestsByItem = remember(current?.items) { viewModel.installRequests(current) }
     val installRequests: List<InstallQueueRequest> = installRequestsByItem.values.toList()
 
     val useExpertMode by viewModel.useExpertMode.getAsState()
@@ -454,11 +431,11 @@ fun BatchPatcherScreen(
     val appChangelogs by homeApps.appChangelogs.collectAsStateWithLifecycle()
     // Keyed the way queued items are, which tells a clone apart from the app it was made from
     val updateChangelogs = remember(appChangelogs) {
-        appChangelogs.values.filter { it.update != null }.associateBy { it.app.trackingKey }
+        appChangelogs.values.filter { it.updates.isNotEmpty() }.associateBy { it.app.trackingKey }
     }
-    var changelogRequest by remember { mutableStateOf<BundleChangelogRequest?>(null) }
+    var changelogRequest by remember { mutableStateOf<AppChangelogRequest?>(null) }
     val changelogSources by viewModel.sources.collectAsStateWithLifecycle()
-    BundleChangelogHost(
+    AppChangelogHost(
         request = changelogRequest,
         sources = changelogSources,
         onDismissRequest = { changelogRequest = null }
@@ -1035,8 +1012,8 @@ private fun BatchItemCard(
                                     warningCount,
                                     warningCount.toString()
                                 ),
-                                icon = MaterialSymbols.Rounded.Warning,
-                                tone = SemanticTone.Warning
+                                icon = MaterialSymbols.Rounded.Info,
+                                tone = SemanticTone.Neutral
                             )
                         }
 
@@ -1213,8 +1190,7 @@ private fun BatchItemCard(
                             ActionPillButton(
                                 onClick = onShowReport,
                                 icon = MaterialSymbols.Rounded.Article.autoMirrored,
-                                contentDescription = reportLabel,
-                                colors = if (warningCount > 0) ActionPillColors.warning() else ActionPillColors.neutral()
+                                contentDescription = reportLabel
                             )
                         }
 

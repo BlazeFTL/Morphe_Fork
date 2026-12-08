@@ -79,6 +79,7 @@
     <string name="list_sort_name_desc">Name (Z–A)</string>
     <string name="home_app_filter_all">All</string>
     <string name="home_app_filter_not_patched">Not patched</string>
+    <string name="home_app_filter_installed_not_patched">Installed, not patched</string>
     <string name="home_app_filter_clones">Clones</string>
     <string name="home_app_grouping_none">None</string>
     <string name="home_app_sort_manual_hint">Long-press an app, then tap the reorder button</string>
@@ -88,6 +89,8 @@
     <string name="home_no_apps_title">No apps available</string>
     <string name="home_no_apps_subtitle">Add a patch source or enable an existing one in %s</string>
     <string name="home_no_apps_search_subtitle">No apps match \"%s\"</string>
+    <!-- Heads the apps a search finds that the user left out of the sources having patches for them -->
+    <string name="home_search_left_out">Left out of your sources</string>
     <string name="home_all_apps_hidden_title">All apps are hidden</string>
     <string name="home_all_apps_hidden_subtitle">You\'ve hidden all apps from the home screen</string>
     <string name="home_no_apps_filter_title">No apps match this filter</string>
@@ -692,7 +695,7 @@ For the best results, this app recommends patching a &lt;b&gt;full APK&lt;/b&gt;
     <string name="patcher_error_details">Error details</string>
     <string name="patcher_report_title">Patching report</string>
     <string name="patcher_report_warnings">Warnings</string>
-    <string name="patcher_patched_without_warnings">Patched without warnings</string>
+    <string name="patcher_report_no_warnings">No warnings</string>
     <string name="patcher_change_patches">Change patches</string>
     <string name="patcher_unknown_error">Unknown error occurred</string>
     <string name="patcher_split_step_extracting">Extracting split APKs</string>
