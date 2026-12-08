@@ -1,7 +1,7 @@
 {
-  "created_at": "2026-12-06T20:24:05",
-  "description": "## [2.11.0-dev.3](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.2...v2.11.0-dev.3) (2026-12-06)\n\n### Features\n\n* Report patch warnings after patching and keep the queue screen in place ([6504616](https://github.com/MorpheApp/morphe-manager/commit/650461675b949700c57f0045bcfa68adc7ac3d80))",
-  "download_url": "https://github.com/BlazeFTL/Morphe_Fork/releases/download/v2.11.0-dev.3/MorpheFork-V2.11.0-dev.3.apk",
+  "created_at": "2026-12-08T05:56:14",
+  "description": "## [2.11.0-dev.5](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.4...v2.11.0-dev.5) (2026-12-07)\n\n### Features\n\n* Run a wave of color through the wordmark on touch ([19d60ad](https://github.com/MorpheApp/morphe-manager/commit/19d60ade251f5ad8bb34011e25aff3d311a671f3))\n\n### Bug Fixes\n\n* Keep round header buttons visible on light tinted panels ([09930ed](https://github.com/MorpheApp/morphe-manager/commit/09930edabdeeba281f5dbec86b0d8136db1b9212))",
+  "download_url": "https://github.com/BlazeFTL/Morphe_Fork/releases/download/v2.11.0-dev.5/MorpheFork-V2.11.0-dev.5.apk",
   "signature_download_url": "",
-  "version": "2.11.0-dev.3"
+  "version": "2.11.0-dev.5"
 }
