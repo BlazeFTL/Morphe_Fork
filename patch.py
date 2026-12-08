@@ -2586,7 +2586,7 @@ private fun BarPill(
     destructive: Boolean = false
 ) {
     val container = HeaderControlDefaults.container(active = active)
-    val content = if (destructive) destructiveColor() else HeaderControlDefaults.content(container, active = active)
+    val content = if (destructive) destructiveColor() else HeaderControlDefaults.content(container)
     val shownContainer = if (enabled) container else container.copy(alpha = container.alpha * Defaults.DISABLED_ALPHA)
     val shownContent = if (enabled) content else dialogTextColor().copy(alpha = Defaults.DISABLED_ALPHA)
     var pill = Modifier
@@ -2595,6 +2595,8 @@ private fun BarPill(
         .clip(CircleShape)
         .background(shownContainer)
     if (destructive && enabled) pill = pill.border(1.dp, content.copy(alpha = 0.45f), CircleShape)
+    val edge = HeaderControlDefaults.activeBorder(active = active)
+    if (edge != null && enabled) pill = pill.border(1.dp, edge, CircleShape)
     IconTooltip(text = contentDescription) {
         Box(
             modifier = pill
