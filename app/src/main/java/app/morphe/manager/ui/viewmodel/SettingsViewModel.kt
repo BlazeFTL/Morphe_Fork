@@ -10,6 +10,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,7 +32,8 @@ import app.morphe.manager.domain.repository.SelectionSetSummary
 import app.morphe.manager.domain.repository.SourceMuteRepository
 import app.morphe.manager.domain.repository.displayedOptionValues
 import app.morphe.manager.patcher.runtime.jvm.JvmInstallation
-import app.morphe.manager.network.api.ReleaseAPI
+import app.morphe.manager.network.api.AccessTokens
+import app.morphe.manager.network.api.TokenHost
 import app.morphe.manager.patcher.patch.PatchInfo
 import app.morphe.manager.ui.screen.settings.system.CopyTarget
 import app.morphe.manager.ui.screen.shared.CopySelectionCandidate
@@ -87,7 +91,7 @@ class SettingsViewModel(
     private val patchBundleRepository: PatchBundleRepository,
     private val appDataResolver: AppDataResolver,
     private val pm: PM,
-    private val api: ReleaseAPI,
+    private val tokens: AccessTokens,
     private val appContext: Context,
     jvmInstallation: JvmInstallation,
     /** State behind the copy panel, see [openCopy], and behind renaming and deleting sets. */
@@ -221,16 +225,30 @@ class SettingsViewModel(
         prefs.stripUnusedNativeLibs.update(enabled)
     }
 
-    /** Whether GitHub has turned down the token in use, which leaves requests going out without it. */
-    val gitHubPatRejected = combine(prefs.gitHubPat.flow, api.rejectedPat) { pat, rejected ->
-        pat.isNotBlank() && pat == rejected
+    val accessTokens = tokens.savedTokens
+
+    val rejectedTokenHosts = tokens.rejectedHosts
+
+    /** The access tokens dialog while it is open, see [openAccessTokens]. */
+    var accessTokensEditor by mutableStateOf<AccessTokensEditor?>(null)
+        private set
+
+    /** Opens the access tokens dialog on the saved tokens. */
+    fun openAccessTokens() = viewModelScope.launch {
+        accessTokensEditor = AccessTokensEditor(
+            tokens = tokens,
+            prefs = prefs,
+            scope = viewModelScope,
+            saved = tokens.savedTokens.first(),
+            // The token that needs a look is the one to open on
+            initialHost = tokens.rejectedHosts.first().firstOrNull() ?: TokenHost.entries.first(),
+            includeInExport = prefs.includeGitHubPatInExports.get(),
+            onDone = ::closeAccessTokens
+        )
     }
 
-    suspend fun checkGitHubPat(pat: String) = api.checkGitHubPat(pat)
-
-    fun setGitHubPat(pat: String, includeInExport: Boolean) = viewModelScope.launch {
-        prefs.gitHubPat.update(pat)
-        prefs.includeGitHubPatInExports.update(includeInExport)
+    fun closeAccessTokens() {
+        accessTokensEditor = null
     }
 
     fun setAfterPatching(action: AfterPatching) = viewModelScope.launch {
