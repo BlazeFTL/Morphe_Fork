@@ -2995,11 +2995,14 @@ def build_plan(ws):
     # Newer upstream shows its messages through UserMessages instead of a toast helper
     usermsgs = ws.find(r"\bclass\s+UserMessages\b", P + "ui/screen/shared/UserMessages.kt")
 
-    consts = api = postprompts = None
+    consts = api = None
+    gms_files = []
     if FORK_REPO:
         consts = locate("Constants", r"\bconst\s+val\s+MANAGER_RELEASE_JSON_URL\b", P + "util/Constants.kt")
         api = locate("ReleaseAPI.checkAppUpdate", r"\bsuspend\s+fun\s+(?:checkAppUpdate|getAppUpdate)\s*\(", P + "network/api/ReleaseAPI.kt")
-        postprompts = locate("PostPatchPrompts", r"\bval\s+hasGms\s*=", P + "ui/model/PostPatchPrompts.kt")
+        gms_files = ws.find(GMS_RX.pattern, None, tuple(x for x in (vm, app) if x), True)
+        if not gms_files:
+            problems.append("cannot locate the Google Play services check (isGooglePlayServicesAvailable)")
 
     strings = ws.main / "res" / "values" / "strings.xml"
     gradle = ws.root / "app" / "build.gradle.kts"
@@ -3086,7 +3089,7 @@ def build_plan(ws):
                  PREFS_EDITS + ([("update interval default", interval_default_edit, False)] if FORK_REPO else [])))
     plan.append((str(vm.relative_to(ws.root)), vm,
                  [("setSkipApkSigning", vm_edit, False)]
-                 + ([("update worker without GMS gate", no_gms_edit, False)] if FORK_REPO else [])))
+                 + ([("update worker without GMS gate", no_gms_edit, True)] if FORK_REPO else [])))
     plan.append((str(adv.relative_to(ws.root)), adv, skip_edits))
     plan.append((str(worker.relative_to(ws.root)), worker, [
         ("import SignatureRestorer", imp(util_pkg + ".SignatureRestorer"), False),
@@ -3127,11 +3130,12 @@ def build_plan(ws):
     plan.append((str(app.relative_to(ws.root)), app, [
         ("patch update throttle", app_gate, False),
         ("import PatchUpdateThrottle", imp(package_of(ws.get(prefs)) + ".PatchUpdateThrottle"), False),
-    ] + ([("update worker without GMS gate", no_gms_edit, False)] if FORK_REPO else [])))
+    ] + ([("update worker without GMS gate", no_gms_edit, True)] if FORK_REPO else [])))
     if FORK_REPO:
         plan.append((str(consts.relative_to(ws.root)), consts, [("fork update source", update_source_edit, False)]))
         plan.append((str(api.relative_to(ws.root)), api, [("stable channel accepts dev versions", prerelease_filter_edit, False)]))
-        plan.append((str(postprompts.relative_to(ws.root)), postprompts, [("update worker without GMS gate", no_gms_edit, False)]))
+        for g in gms_files:
+            plan.append((str(g.relative_to(ws.root)), g, [("update worker without GMS gate", no_gms_edit, False)]))
     plan.append((str(updates.relative_to(ws.root)), updates, [("patch update interval row", updates_row, False)]))
     plan.append((str(bundle_repo.relative_to(ws.root)), bundle_repo, [("bundle metadata read in parallel", bundle_metadata_parallel, False)]))
     plan.append((str(hbar.relative_to(ws.root)), hbar, [
