@@ -1,3 +1,70 @@
+## [2.11.0-dev.13](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.12...v2.11.0-dev.13) (2026-12-10)
+
+### Features
+
+* Bring back Install as Play Store for the system installer ([23867d5](https://github.com/MorpheApp/morphe-manager/commit/23867d531f1bf6f42d503662acc67a03a6b6061f))
+
+## [2.11.0-dev.12](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.11...v2.11.0-dev.12) (2026-12-10)
+
+### Performance Improvements
+
+* Scope a patching run's sources once instead of on every read ([5fb4e44](https://github.com/MorpheApp/morphe-manager/commit/5fb4e4458a360e6a184c28be8ce3dd7085c0859d))
+
+### Bug Fixes
+
+* Keep a finished patched app when leaving without installing ([587a60e](https://github.com/MorpheApp/morphe-manager/commit/587a60e3f6a63be54ed410e3e880acc109fe1546))
+* Keep update notification delivery in step with every setting ([9766957](https://github.com/MorpheApp/morphe-manager/commit/9766957de2f0ce48fcdfaf7a8b460d5fbc3178e5))
+* Read app details only from a verified saved patched APK ([0b06edc](https://github.com/MorpheApp/morphe-manager/commit/0b06edc95b85d104fece6a77b57084f819e9df3a))
+* Save what a finished patch was built with even if its APK is not kept ([de3e577](https://github.com/MorpheApp/morphe-manager/commit/de3e577979408cbacc4cd9a36f2246373a6f852a))
+
+## [2.11.0-dev.11](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.10...v2.11.0-dev.11) (2026-12-09)
+
+### Bug Fixes
+
+* Measure the newer version in batch patching by the sources patches come from ([9965641](https://github.com/MorpheApp/morphe-manager/commit/996564190a237d5031512ba5e089811001b4d6e8)), closes [#1619](https://github.com/MorpheApp/morphe-manager/issues/1619)
+* Resolve patched package names in external batch requests ([#1618](https://github.com/MorpheApp/morphe-manager/issues/1618)) ([2a24506](https://github.com/MorpheApp/morphe-manager/commit/2a24506c3c4e858d864596cf3acb7b054b0e5bf5))
+* Start patching once versions are ready and say when no source has patches ([620e9f3](https://github.com/MorpheApp/morphe-manager/commit/620e9f3692ed92357104b6ce9b2087dbf71e1d96))
+* Suggest and fetch the version of the sources an app is patched from ([e279961](https://github.com/MorpheApp/morphe-manager/commit/e279961aa5f22476c00acbb04444270400c58630))
+* Wait for patch sources to load before planning a batch ([3086e6a](https://github.com/MorpheApp/morphe-manager/commit/3086e6aa47e3a03fec0d71d20f5aaec6139ecf1d)), closes [#1617](https://github.com/MorpheApp/morphe-manager/issues/1617) [#1620](https://github.com/MorpheApp/morphe-manager/issues/1620)
+
+## [2.11.0-dev.10](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.9...v2.11.0-dev.10) (2026-12-09)
+
+### Features
+
+* Offer Install as Play Store only for root and Shizuku ([4dedaa8](https://github.com/MorpheApp/morphe-manager/commit/4dedaa84855f3c70a29f579e37ab1fd4e79ba581))
+
+### Bug Fixes
+
+* Keep Play Store installs tracked when Android drops the source ([d359777](https://github.com/MorpheApp/morphe-manager/commit/d35977775e6e24c4f4d9df5606d662689af65361))
+* Return from a dismissed system installer right away ([c3e635a](https://github.com/MorpheApp/morphe-manager/commit/c3e635a9313dda01affbcaf289bce4f05838600a))
+
+## [2.11.0-dev.9](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.8...v2.11.0-dev.9) (2026-12-09)
+
+### Features
+
+* Leave source errors of the launch check to the home alert ([271f775](https://github.com/MorpheApp/morphe-manager/commit/271f775972416c9e8b01239fb6f2a16dbf4b6403))
+* Open the contributor card in the list under the person ([a66fbce](https://github.com/MorpheApp/morphe-manager/commit/a66fbce12234c60c943fccf6b2197d3b2ebe978d))
+
+### Bug Fixes
+
+* Check the new channel right after toggling pre-releases ([b2d4e31](https://github.com/MorpheApp/morphe-manager/commit/b2d4e31310b8772185b5b832509f14727f18870f))
+* Keep the border of the picked card with outlines off ([5ca75df](https://github.com/MorpheApp/morphe-manager/commit/5ca75dfaa01287b6597d04d3db738da437e1716d))
+* Let a stalled system install be reopened or canceled ([02d9554](https://github.com/MorpheApp/morphe-manager/commit/02d955464f930e46e0303417bdf4867b685c90e6))
+
+## [2.11.0-dev.8](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.7...v2.11.0-dev.8) (2026-12-09)
+
+### Features
+
+* Let Treat Wheel hide the root mount from other apps ([#1576](https://github.com/MorpheApp/morphe-manager/issues/1576)) ([396e778](https://github.com/MorpheApp/morphe-manager/commit/396e7789bbc9148cf4ef64df13bfd016b454ada7))
+* Show patch warnings after a batch run in neutral colors ([106a43f](https://github.com/MorpheApp/morphe-manager/commit/106a43f2c5547e3a132bb4b2296c01219b4d7298))
+
+### Bug Fixes
+
+* Ask before downloading on mobile data only in Wi-Fi only mode ([9151148](https://github.com/MorpheApp/morphe-manager/commit/91511483a7cd744b5a9f5f81ef82352a757afdc0))
+* Fold the access token footers without a jump at the end ([4195f4a](https://github.com/MorpheApp/morphe-manager/commit/4195f4aa71d7f2a47463ccb5594362cc70e371dd))
+* Open the contributor card as an in-window modal ([c76c188](https://github.com/MorpheApp/morphe-manager/commit/c76c18851a545638ee57adcf5acdbc06163c8fab))
+* Rename the launcher icon setter clashing with its property ([500f909](https://github.com/MorpheApp/morphe-manager/commit/500f909105ab0b41b12bc0b4e11448b8436fd3dc))
+
 ## [2.11.0-dev.7](https://github.com/MorpheApp/morphe-manager/compare/v2.11.0-dev.6...v2.11.0-dev.7) (2026-12-08)
 
 ### Features

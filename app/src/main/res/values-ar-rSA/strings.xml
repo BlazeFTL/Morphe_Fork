@@ -665,6 +665,7 @@
     <string name="patcher_logs_lost">لا يتم الاحتفاظ بمخرجات السجل بعد إعادة تشغيل التطبيق</string>
     <string name="patcher_long_step_warning">قد تستغرق هذه الخطوة بعض الوقت. يرجى الانتظار…</string>
     <string name="patcher_installing_subtitle">على وشك أن نكون جاهزين للانطلاق! 🎸</string>
+    <string name="patcher_awaiting_installer_subtitle">بانتظار أداة تثبيت النظام</string>
     <string name="patcher_success_title">تم الانتهاء! 🎉</string>
     <string name="patcher_success_subtitle">تم تعديل تطبيقك وتثبيته!</string>
     <string name="patcher_mounted_subtitle">تم تعديل تطبيقك وتركيبه!</string>
@@ -1114,7 +1115,6 @@ morphe_adaptive_monochrome_custom.xml
     <string name="settings_installation">التثبيت</string>
     <string name="installer_title">اختر أداة التثبيت</string>
     <string name="installer_internal_description">يستخدم أداة تثبيت حزم Android</string>
-    <string name="installer_play_store_description">يستخدم أداة تثبيت النظام ويحدد متجر Google Play كمصدر للتثبيت</string>
     <string name="installer_root_description">يتم التثبيت بصمت باستخدام root</string>
     <string name="installer_root_play_store_description">يقوم بالتثبيت تلقائيًا باستخدام صلاحيات Root ويضبط متجر Google Play كمصدر للتثبيت</string>
     <string name="installer_shizuku_description">يُثبّت تلقائيًا باستخدام Shizuku أو Sui</string>
@@ -1140,6 +1140,7 @@ morphe_adaptive_monochrome_custom.xml
     <string name="installer_hint_conflict_permissions_unremovable">تتشارك هذه التطبيقات الأذونات مع هذا التطبيق وهي موقعة بشكل مختلف: %s. لا يمكن إلغاء تثبيت بعضها من هنا، لذا قم بتعديل هذا التطبيق تحت اسم حزمة خاص به</string>
     <string name="installer_confirm_notification_title">تأكيد التثبيت</string>
     <string name="installer_confirm_notification_text">انقر لإنهاء تثبيت التطبيق المعدّل</string>
+    <string name="installer_reopen">فتح أداة التثبيت</string>
     <string name="installer_external_launched">جارٍ فتح %s…</string>
     <string name="installer_external_timeout">لم يؤكد %s التثبيت. تحقق من التطبيق الآخر وحاول مرة أخرى</string>
     <string name="installer_external_success">أفاد %s عن نجاح التثبيت</string>
@@ -1422,9 +1423,9 @@ morphe_adaptive_monochrome_custom.xml
     <string name="contributors_6_months">6 أشهر</string>
     <string name="contributors_3_months">3 أشهر</string>
     <!-- Card that opens when a contributor is tapped, with what they committed in the period picked. Row at its foot that opens their page -->
-    <string name="contributor_profile">ملف GitHub الشخصي</string>
+    <string name="contributor_profile">الملف الشخصي على GitHub</string>
     <!-- Read out by screen readers for the number of commits on the card, which opens a search of those commits on GitHub -->
-    <string name="contributor_commits_search">البحث عن التزاماتهم على GitHub</string>
+    <string name="contributor_commits_search">البحث عن اعتماداتهم على GitHub</string>
     <!-- People who donate to Morphe -->
     <string name="supporters">الداعمون</string>
     <string name="supporters_description">الداعمون على Open Collective</string>
@@ -1637,9 +1638,7 @@ morphe_adaptive_monochrome_custom.xml
     <string name="update_download_missing">التحديث الذي تم تنزيله لم يعد متاحًا. يرجى تنزيله مرة أخرى</string>
     <string name="failed_to_check_updates">فشل التحقق من التحديثات: %s</string>
     <string name="failed_to_download_update">فشل تنزيل التحديث: %s</string>
-    <string name="download_confirmation_metered">"أنت حاليًا على اتصال محدود البيانات، وقد يتم تطبيق رسوم بيانات من مزود الخدمة الخاص بك.
-
-هل لا تزال ترغب في المتابعة؟"</string>
+    <string name="download_confirmation_metered">أنت حاليًا على اتصال محدود البيانات، وقد يتم تطبيق رسوم بيانات من مزود الخدمة الخاص بك</string>
     <string name="download_update_confirmation">تنزيل التحديث؟</string>
     <!-- Onboarding coach marks -->
     <!-- %1$s = current step number, %2$s = total number of steps (e.g. "3 of 13") -->

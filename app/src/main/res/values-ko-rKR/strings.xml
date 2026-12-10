@@ -278,7 +278,7 @@
     <string name="home_apk_availability_unpatched_label">패치되지 않음</string>
     <string name="home_apk_availability_incompatible_label">호환되지 않음</string>
     <!-- %1$s is the app name, %2$s the version of the unpatched app installed on the device, such as v21.18.164 -->
-    <string name="home_apk_availability_newer_original">이 기기에 설치된 원본 \'%1$s\'은는 패치에서 지원하는 버전보다 최신인 \'%2$s\' 버전입니다</string>
+    <string name="home_apk_availability_newer_original">이 기기에 설치된 원본 \'%1$s\'는 패치에서 지원하는 버전보다 최신인 \'%2$s\' 버전입니다</string>
     <string name="home_apk_availability_find">네, 찾는 데 도움을 주세요</string>
     <string name="home_apk_availability_have">아니요, 이미 가지고 있습니다</string>
     <string name="home_apk_helper_download">Helper 앱 사용</string>
@@ -665,6 +665,7 @@ APK를 가져올 위치를 선택하세요"</string>
     <string name="patcher_logs_lost">로그 출력은 앱을 다시 시작하면 유지되지 않습니다</string>
     <string name="patcher_long_step_warning">이 단계는 시간이 걸릴 수 있습니다. 잠시만 기다려 주세요…</string>
     <string name="patcher_installing_subtitle">신나게 놀 준비가 거의 다 됐어요🎸</string>
+    <string name="patcher_awaiting_installer_subtitle">시스템 설치 프로그램을 기다리는 중</string>
     <string name="patcher_success_title">모두 완료! 🎉</string>
     <string name="patcher_success_subtitle">앱을 패치 및 설치하였습니다!</string>
     <string name="patcher_mounted_subtitle">앱이 패치되고 마운트되었습니다!</string>
@@ -1111,7 +1112,6 @@ morphe_header_custom_dark.png
     <string name="settings_installation">설치</string>
     <string name="installer_title">설치 프로그램 선택</string>
     <string name="installer_internal_description">Android 패키지 설치 프로그램을 사용합니다</string>
-    <string name="installer_play_store_description">시스템 설치 관리자를 사용하고 Google Play 스토어를 앱 설치 출처로 설정합니다</string>
     <string name="installer_root_description">루트 권한으로 무음 설치</string>
     <string name="installer_root_play_store_description">루트 권한으로 자동으로 설치하고 Google Play 스토어를 앱 설치 출처로 설정합니다</string>
     <string name="installer_shizuku_description">Shizuku 또는 Sui를 사용하여 자동으로 설치합니다</string>
@@ -1137,6 +1137,7 @@ morphe_header_custom_dark.png
     <string name="installer_hint_conflict_permissions_unremovable">다음 앱들이 이 앱과 권한을 공유하지만 서명이 다릅니다: %s. 일부 앱은 여기서 삭제할 수 없으므로, 이 앱을 고유한 패키지 이름으로 패치하십시오</string>
     <string name="installer_confirm_notification_title">설치 확인</string>
     <string name="installer_confirm_notification_text">탭하여 패치된 앱 설치를 완료하세요</string>
+    <string name="installer_reopen">설치 프로그램 열기</string>
     <string name="installer_external_launched">%s 여는 중…</string>
     <string name="installer_external_timeout">\'%s\'에서 설치를 확인하지 못했습니다. 다른 앱을 확인하고 다시 시도하세요</string>
     <string name="installer_external_success">\'%s\'에서 설치가 성공했다고 알렸습니다</string>
@@ -1633,9 +1634,7 @@ morphe_header_custom_dark.png
     <string name="update_download_missing">다운로드한 업데이트를 더 이상 사용할 수 없습니다. 다시 다운로드하세요</string>
     <string name="failed_to_check_updates">업데이트를 확인할 수 없습니다: %s</string>
     <string name="failed_to_download_update">업데이트를 다운로드할 수 없습니다: %s</string>
-    <string name="download_confirmation_metered">"현재 모바일 데이터를 사용하고 있습니다. 통신사 데이터 요금이 부과될 수 있습니다
-
-그래도 계속하시겠습니까?"</string>
+    <string name="download_confirmation_metered">현재 모바일 네트워크에 연결되어 있으며, 통신사 데이터 요금이 부과될 수 있습니다</string>
     <string name="download_update_confirmation">업데이트를 다운로드하시겠습니까?</string>
     <!-- Onboarding coach marks -->
     <!-- %1$s = current step number, %2$s = total number of steps (e.g. "3 of 13") -->

@@ -61,7 +61,9 @@ with buttons to request permission or open the Shizuku app.
 ### Third-party installers
 
 Any installer app detected on your system also shows up in the list. Morphe hands the APK
-over and waits for that app to report the result.
+over and waits for the app to show up installed, since these installers report nothing back.
+If it is not installed after about a minute spent in Morphe, the install counts as unconfirmed
+and you can try again.
 
 ## The shared options
 
@@ -69,7 +71,7 @@ Below the installer list are the settings that apply to whichever installer you 
 
 ### Install as Play Store
 
-Offered for the system installer, root install and Shizuku. Records Google Play Store as the installation source for the patched app. This can help
+Offered for the system installer, root install and Shizuku. Records Google Play Store as the installation source for the patched app. With the system installer it is only a request: Android may keep Package Installer as the source shown in app info, while Google Play still treats the app as one it installed. This can help
 services that check the install source, for example Android Auto, though it is not
 guaranteed on every app, device, ROM, or Android version.
 
