@@ -1,3 +1,15 @@
+## [2.12.0-dev.3](https://github.com/MorpheApp/morphe-manager/compare/v2.12.0-dev.2...v2.12.0-dev.3) (2026-12-15)
+
+### Bug Fixes
+
+* Keep the installed bundle when an update has no dex ([e6c1f28](https://github.com/MorpheApp/morphe-manager/commit/e6c1f285c6eef279b659767eb1152d38872fd626))
+
+## [2.12.0-dev.2](https://github.com/MorpheApp/morphe-manager/compare/v2.12.0-dev.1...v2.12.0-dev.2) (2026-12-14)
+
+### Bug Fixes
+
+* Update ARSCLib to read APKs in parallel safely ([8857005](https://github.com/MorpheApp/morphe-manager/commit/88570052e8822660d00c7217746eb3fa4ba4e2d9))
+
 ## [2.12.0-dev.1](https://github.com/MorpheApp/morphe-manager/compare/v2.11.1-dev.2...v2.12.0-dev.1) (2026-12-13)
 
 ### Features
