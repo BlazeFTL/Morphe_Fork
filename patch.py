@@ -2786,10 +2786,10 @@ def expert_bar_header(src):
             val barHoldsUniversal = holdsUniversalPatches(headBundle.uid, barPatches)
             ExpertSelectionBar(
                 canEnableMore = barPatches.any { (patch, isEnabled) ->
-                    !isEnabled && lockStateOf(patch) != PatchLockState.LOCKED_OFF
+                    !isEnabled && lockStateOf(patch) !is PatchLockState.LockedOff
                 },
                 canDisable = barPatches.any { (patch, isEnabled) ->
-                    isEnabled && lockStateOf(patch) != PatchLockState.LOCKED_ON
+                    isEnabled && lockStateOf(patch) != PatchLockState.LockedOn
                 },
                 holdsUniversalPatches = barHoldsUniversal,
                 warnOnUniversalAll = !barHoldsUniversal && barPatches.hasUniversalToEnable(lockStateOf),
