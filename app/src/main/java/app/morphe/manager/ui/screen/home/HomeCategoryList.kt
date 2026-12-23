@@ -28,8 +28,6 @@ import app.morphe.manager.domain.manager.HomeAppCategoryState
 import app.morphe.manager.ui.model.HomeAppItem
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.viewmodel.HomeAppSourceGroup
-import app.morphe.manager.util.RemoteAvatar
-import app.morphe.manager.util.rememberSourceAccent
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.*
 
@@ -290,7 +288,9 @@ internal fun HomeCategoryHeader(
     val hasPendingUpdate = group.items.any { it.status.offersRebuild }
     val folderTint = if (hasPendingUpdate) MaterialTheme.colorScheme.primary else mutedContentColor
     // A source's group takes on the color of its icon, as the source's own dialogs do
-    val sourceAccent = rememberSourceAccent(group.sourceIsDefault, group.sourceAvatarUrl, group.sourceFallbackAvatarUrl)
+    val sourceAccent = if (isSourceGroup) {
+        rememberSourceAccent(group.sourceIsDefault, group.sourceAvatarUrl, group.sourceFallbackAvatarUrl)
+    } else null
 
     HomeGlassCategoryRow(
         title = group.title,

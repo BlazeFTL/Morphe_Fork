@@ -41,10 +41,12 @@ import app.morphe.manager.R
 import app.morphe.manager.domain.manager.HomeAppCategoryState
 import app.morphe.manager.domain.manager.HomeAppCategoryViewMode
 import app.morphe.manager.domain.manager.HomeAppSortMode
+import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.ui.model.HomeAppItem
 import app.morphe.manager.ui.model.LeftOutApp
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.screen.sources.appMatchesQuery
+import app.morphe.manager.ui.theme.AppCardColorDefaults
 import app.morphe.manager.ui.viewmodel.HomeAppSourceGroup
 import app.morphe.manager.util.KnownApps
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -113,7 +115,7 @@ class HomeAppActions(
 class HomeChromeActions(
     val onOtherAppsClick: () -> Unit,
     val onOpenSources: () -> Unit,
-    val onRefreshGreeting: (() -> Unit)?,
+    val onRefresh: () -> Unit,
     val onHideMoreAppsCard: () -> Unit
 )
 
@@ -158,7 +160,7 @@ internal fun SectionsLayout(
 
     // Opens the list rather than sitting over it, so it scrolls away with the cards
     val greeting: (@Composable () -> Unit)? = greetingMessage?.takeIf { it.isNotEmpty() }?.let { message ->
-        { GreetingSection(message = message, onRefresh = chromeActions.onRefreshGreeting) }
+        { GreetingSection(message = message, onRefresh = chromeActions.onRefresh) }
     }
 
     PinnedHeaderPage(
@@ -167,8 +169,9 @@ internal fun SectionsLayout(
                 apps = apps,
                 search = search,
                 alerts = alerts,
-                sortEnabled = !state.isEditing,
+                editing = state.isEditing,
                 sortOpen = state.isListOptionsOpen,
+                onRefresh = chromeActions.onRefresh,
                 onSortClick = { state.isListOptionsOpen = !state.isListOptionsOpen },
                 onPatchFileClick = chromeActions.onOtherAppsClick,
                 wordmarkDecoration = wordmarkDecoration,
@@ -211,18 +214,15 @@ internal fun SectionsLayout(
 @Composable
 private fun GreetingSection(
     message: String,
-    modifier: Modifier = Modifier,
-    onRefresh: (() -> Unit)? = null
+    onRefresh: () -> Unit
 ) {
     val refreshLabel = stringResource(R.string.refresh)
     Box(
-        modifier = modifier.then(
-            if (onRefresh != null) Modifier.semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction(refreshLabel) { onRefresh(); true }
-                )
-            } else Modifier
-        ),
+        modifier = Modifier.semantics {
+            customActions = listOf(
+                CustomAccessibilityAction(refreshLabel) { onRefresh(); true }
+            )
+        },
         contentAlignment = Alignment.Center
     ) {
         CrossfadeText(
@@ -320,7 +320,13 @@ internal fun MainAppsSection(
     }
 
     // Placeholder gradients for cold-start shimmer
-    val placeholderGradients = remember { KnownApps.defaultShimmerGradients }
+    // Shown while the sources load, each card in the color its app is known by
+    val placeholderGradients = remember {
+        KnownApps.all.map { app ->
+            app.brandColor?.let { AppCardColorDefaults.brandGradient(Color(it)) }
+                ?: AppCardColorDefaults.defaultGradientColors
+        }
+    }
 
     // Resolved outside the LazyColumn DSL scope since @Composable calls aren't allowed there
     val messages = koinInject<UserMessages>()

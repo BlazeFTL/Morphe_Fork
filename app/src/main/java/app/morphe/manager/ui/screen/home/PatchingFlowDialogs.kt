@@ -45,13 +45,14 @@ import app.morphe.manager.domain.apk.InstalledApkInfo
 import app.morphe.manager.domain.apk.SavedApkInfo
 import app.morphe.manager.domain.bundles.*
 import app.morphe.manager.ui.model.DownloadedApkLookup
+import app.morphe.manager.ui.model.buildText
 import app.morphe.manager.ui.screen.shared.*
+import app.morphe.manager.ui.theme.AppCardColorDefaults
+import app.morphe.manager.ui.theme.gradientColors
 import app.morphe.manager.ui.viewmodel.InvalidSignatureDialogState
-import app.morphe.manager.util.AppCardColorDefaults
 import app.morphe.manager.util.androidVersionName
 import app.morphe.manager.util.copyableVersion
 import app.morphe.manager.util.getRelativeTimeString
-import app.morphe.manager.util.htmlAnnotatedString
 import app.morphe.manager.util.shortFingerprint
 import app.morphe.manager.util.withVersionPrefix
 import app.morphe.patcher.patch.AppTarget

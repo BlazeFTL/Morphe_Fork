@@ -24,13 +24,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.morphe.manager.R
+import app.morphe.manager.domain.apk.exportFileName
 import app.morphe.manager.domain.bundles.*
 import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.hasPrereleaseChannel
 import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.isDefault
 import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.usesPrerelease
+import app.morphe.manager.domain.bundles.RemoteUrlCheck
 import app.morphe.manager.domain.manager.SourceBundleSortMode
-import app.morphe.manager.domain.repository.PatchBundleRepository.RemoteUrlCheck
+import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.ui.model.BundleChangelogRequest
+import app.morphe.manager.ui.model.SourceFilterMode
 import app.morphe.manager.ui.screen.home.*
 import app.morphe.manager.ui.screen.patcher.IncompatiblePatcherVersionDialog
 import app.morphe.manager.ui.screen.shared.*
@@ -139,7 +142,6 @@ fun SourcesPage(
         onSetUseExperimentalVersions = homeViewModel.sources::setUseExperimentalVersions,
         onTrustSigningKey = homeViewModel.sources::trustNewSigningKey,
         onSortModeChange = homeViewModel.sourceList::setSortMode,
-        typedRemoteLink = homeViewModel.patchBundleRepository::typedRemoteLink,
         onCheckChangedLink = { url, bundle -> homeViewModel.patchBundleRepository.checkRemoteUrl(url, replacing = bundle) },
         onChangeLink = homeViewModel.sources::changeSourceLink
     )
@@ -165,7 +167,6 @@ private fun SourcesPageContent(
     onTrustSigningKey: (RemotePatchBundle) -> Unit,
     onSortModeChange: (SourceBundleSortMode) -> Unit,
     // The link a source was added with, as the user typed it
-    typedRemoteLink: (RemotePatchBundle) -> String,
     onCheckChangedLink: (String, RemotePatchBundle) -> RemoteUrlCheck,
     onChangeLink: (RemotePatchBundle, String) -> Unit
 ) {
@@ -345,6 +346,11 @@ private fun SourcesPageContent(
         )
     } else null
 
+    // Every source an update reaches, the same as selecting them all and updating
+    val refresh = { onUpdate(sources.filter { it is RemotePatchBundle && it.uid !in blockedSources }) }
+    // Selecting, reordering and the tour each hold the list still
+    val canRefresh = !isLoadingSources && !state.isSelecting && !state.isReordering && !isTourRunning
+
     PinnedHeaderPage(
         header = {
             PageHeader(
@@ -363,6 +369,7 @@ private fun SourcesPageContent(
                     ReorderHeaderActions(reorder)
                     return@PageHeader
                 }
+                RefreshAction(onRefresh = refresh, enabled = canRefresh)
                 AnimatedVisibility(visible = isSearchable) {
                     ListOptionsButton(
                         sortRes = sourceSortMode.labelRes,
@@ -430,12 +437,8 @@ private fun SourcesPageContent(
                 AppPullToRefreshBox(
                     // The cards show which sources are being updated, and the update says how it went
                     isRefreshing = false,
-                    // Every source an update reaches, the same as selecting them all and updating
-                    onRefresh = {
-                        onUpdate(sources.filter { it is RemotePatchBundle && it.uid !in blockedSources })
-                    },
-                    // Selecting, reordering and the tour each hold the list still
-                    enabled = !isLoadingSources && !state.isSelecting && !state.isReordering && !isTourRunning,
+                    onRefresh = refresh,
+                    enabled = canRefresh,
                     modifier = Modifier.fillMaxSize(),
                     // Drawn out from under the header and the alerts rather than the status bar, as the list is
                     indicatorTop = { insets.top + alertsHeight() }
@@ -653,7 +656,7 @@ private fun SourcesPageContent(
     // Link change dialog, for a source that could not download from the link it was added with
     DialogHost(target = bundleToChangeLink) { bundle ->
         ChangeSourceLinkDialog(
-            initialValue = typedRemoteLink(bundle).bareLink(),
+            initialValue = bundle.typedLink.bareLink(),
             onCheckUrl = { onCheckChangedLink(it, bundle) },
             onDismissRequest = { bundleToChangeLink = null },
             onConfirm = { url ->

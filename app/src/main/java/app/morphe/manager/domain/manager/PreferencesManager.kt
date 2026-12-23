@@ -15,22 +15,13 @@ import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import app.morphe.manager.BuildConfig
+import app.morphe.manager.domain.backup.BundleSnapshot
 import app.morphe.manager.domain.batch.BatchInstallPolicy
 import app.morphe.manager.domain.manager.base.BasePreferencesManager
 import app.morphe.manager.domain.repository.PatchBundleRepository.Companion.DEFAULT_SOURCE_UID
-import app.morphe.manager.ui.screen.settings.system.ApkSortMode
-import app.morphe.manager.ui.screen.shared.BackgroundType
-import app.morphe.manager.ui.theme.SeasonalEvent
-import app.morphe.manager.ui.theme.Theme
-import app.morphe.manager.ui.theme.ThemeStyle
-import app.morphe.manager.ui.theme.UI_SCALE_DEFAULT
-import app.morphe.manager.ui.theme.coerceToUiScale
-import app.morphe.manager.ui.viewmodel.BundleSnapshot
-import app.morphe.manager.ui.viewmodel.RandomInterval
+import app.morphe.manager.domain.translation.AUTOMATIC_TRANSLATION
 import app.morphe.manager.util.ApkDownloadHelperContract
-import app.morphe.manager.util.AppCardColorMode
 import app.morphe.manager.util.LOG_TAG
-import app.morphe.manager.worker.ScheduleInterval
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
@@ -65,7 +56,7 @@ class PreferencesManager(
     /** Whether the hidden Matrix background has been found and taken. */
     val matrixBackgroundUnlocked = booleanPreference("matrix_background_unlocked", false)
 
-    /** Whether a running [SeasonalEvent] dresses up the background, the home greetings and the wordmark. */
+    /** Whether a seasonal event dresses up the background, the home greetings and the wordmark. */
     val seasonalThemes = booleanPreference("seasonal_themes", true)
 
     val pureBlackTheme = booleanPreference("pure_black_theme", false)
@@ -159,10 +150,13 @@ class PreferencesManager(
     val useJvmRuntime = booleanPreference("patcher_jvm", true)
 
     /**
-     * Whether changelogs and patch descriptions show in the app language. Needs the translation
+     * Whether changelogs and patch descriptions show translated. Needs the translation
      * model on this device, so never exported.
      */
     val translateContent = booleanPreference("translate_content", false)
+
+    /** The language they are translated into, a BCP 47 tag or [AUTOMATIC_TRANSLATION]. */
+    val translationLanguage = stringPreference("translation_language", AUTOMATIC_TRANSLATION)
 
     val keystoreAlias = stringPreference("keystore_alias", KeystoreManager.DEFAULT)
     val keystorePass = stringPreference("keystore_pass", KeystoreManager.DEFAULT)
@@ -366,6 +360,7 @@ class PreferencesManager(
         val themeStyle: ThemeStyle? = null,
         val uiScale: Float? = null,
         val appLanguage: String? = null,
+        val translationLanguage: String? = null,
         val gitHubPat: String? = null,
         val gitLabPat: String? = null,
         val includeGitHubPatInExports: Boolean? = null,
@@ -444,6 +439,7 @@ class PreferencesManager(
                 themeStyle = themeStyle.takeIf { appearance },
                 uiScale = uiScale.takeIf { appearance },
                 appLanguage = appLanguage.takeIf { appearance },
+                translationLanguage = translationLanguage.takeIf { appearance },
                 gitHubPat = gitHubPat.takeIf { sources },
                 gitLabPat = gitLabPat.takeIf { sources },
                 includeGitHubPatInExports = includeGitHubPatInExports.takeIf { sources },
@@ -510,6 +506,7 @@ class PreferencesManager(
         theme = theme.get(),
         themeStyle = themeStyle.get(),
         uiScale = uiScale.get(),
+        translationLanguage = translationLanguage.get(),
         gitHubPat = gitHubPat.get().takeIf { includeGitHubPatInExports.get() },
         gitLabPat = gitLabPat.get().takeIf { includeGitHubPatInExports.get() },
         includeGitHubPatInExports = includeGitHubPatInExports.get(),
@@ -573,6 +570,7 @@ class PreferencesManager(
             }
         // Snapped rather than taken as-is, so a scale from a build with a different range still fits
         snapshot.uiScale?.let { uiScale.value = it.coerceToUiScale() }
+        snapshot.translationLanguage?.let { translationLanguage.value = it }
         snapshot.gitHubPat?.let { gitHubPat.value = it }
         snapshot.gitLabPat?.let { gitLabPat.value = it }
         snapshot.includeGitHubPatInExports?.let { includeGitHubPatInExports.value = it }
