@@ -1529,6 +1529,7 @@ import @@NS@@.R
 import @@PREFS_PKG@@.PreferencesManager
 import @@PATCHINFO_PKG@@.PatchInfo
 @@TOAST_IMPORT@@
+@@STATE_IMPORT@@
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -1612,6 +1613,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import @@BUNDLE_PKG@@.PatchBundleSource
 import @@BUNDLE_PKG@@.RemotePatchBundle
 import @@PREFS_PKG@@.PreferencesManager
+@@STATE_IMPORT@@
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import java.util.Locale
@@ -2482,6 +2484,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import @@SHARED_PKG@@.*
+@@TOAST_IMPORT@@
 import app.morphe.manager.R
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.*
@@ -2995,6 +2998,9 @@ def build_plan(ws):
     # Newer upstream shows its messages through UserMessages instead of a toast helper
     usermsgs = ws.find(r"\bclass\s+UserMessages\b", P + "ui/screen/shared/UserMessages.kt")
 
+    state = locate("Preference.getAsState", r"^fun\s+<\w+>\s+Preference<\w+>\.getAsState\b",
+                   P + "ui/screen/shared/PreferenceState.kt")
+
     consts = api = None
     gms_files = []
     if FORK_REPO:
@@ -3047,6 +3053,7 @@ def build_plan(ws):
         "PREFS_PKG": package_of(ws.get(prefs)),
         "PATCHINFO_PKG": package_of(ws.get(patchinfo[0])),
         "BUNDLE_PKG": package_of(ws.get(bundle_src[0])),
+        "STATE_IMPORT": state and "import %s.getAsState" % package_of(ws.get(state)),
         "TOAST_IMPORT": "import %s.UserMessages" % package_of(ws.get(usermsgs[0])) if usermsgs
         else "import %s.toast" % package_of(ws.get(toast[0])),
         "TOAST_DECL": "val messages: UserMessages = koinInject()" if usermsgs else "val context = LocalContext.current",
