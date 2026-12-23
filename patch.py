@@ -646,27 +646,27 @@ PREFS_EDITS = [
     ("favorites pref declaration", prefs_decl(
         "favoriteUniversalPatches",
         '\n/** Names of universal patches favorited by the user, displayed at the top of universal patch sections. */\nval favoriteUniversalPatches = stringSetPreference("favorite_universal_patches", emptySet())',
-        [r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"]), False),
+        [r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"])),
     ("pinned sources pref declaration", prefs_decl(
         "pinnedSourceKeys",
         '\n/** Keys (see pinKey) of the sources pinned to the top of the Sources list. Local to the device, not part of a settings export. */\n'
         'val pinnedSourceKeys = stringSetPreference("pinned_source_keys", emptySet())',
-        [r"^[ \t]*val\s+sourceBundleSortMode\s*=[^\n]*$", r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"]), False),
+        [r"^[ \t]*val\s+sourceBundleSortMode\s*=[^\n]*$", r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"])),
     ("skip signing pref declaration", prefs_decl(
         "skipApkSigning",
         '\n/** Leave patched APKs unsigned; the original META-INF signature files stay in the output. */\nval skipApkSigning = booleanPreference("skip_apk_signing", false)',
-        [r"^[ \t]*val\s+stripUnusedNativeLibs\s*=[^\n]*$", r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"]), False),
+        [r"^[ \t]*val\s+stripUnusedNativeLibs\s*=[^\n]*$", r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"])),
     ("patch update interval prefs", prefs_decl(
         "patchUpdateIntervalHours",
         '\n/** Hours between automatic patch update checks at launch: 0 (every launch, like stock), 3, 6, 12 or 24. */\n'
         'val patchUpdateIntervalHours = intPreference("patch_update_interval_hours", 3)\n\n'
         '/** Epoch millis of the last automatic patch update check at launch. */\n'
         'val lastPatchUpdateCheck = longPreference("last_patch_update_check", 0L)',
-        [r"^[ \t]*val\s+updateCheckInterval\s*=[^\n]*$", r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"]), False),
-    ("SettingsSnapshot field", prefs_snapshot_field, False),
-    ("export", prefs_export, False),
-    ("restrictedTo", prefs_restricted, True),
-    ("restore", prefs_restore, False),
+        [r"^[ \t]*val\s+updateCheckInterval\s*=[^\n]*$", r"^[ \t]*val\s+useExpertMode\s*=[^\n]*$"])),
+    ("SettingsSnapshot field", prefs_snapshot_field),
+    ("export", prefs_export),
+    ("restrictedTo", prefs_restricted),
+    ("restore", prefs_restore),
 ]
 
 
@@ -1214,13 +1214,13 @@ def comp_pass(src):
 
 
 COMPONENT_EDITS = [
-    ("imports ExperimentalFoundationApi", imp("androidx.compose.foundation.ExperimentalFoundationApi"), False),
-    ("imports combinedClickable", imp("androidx.compose.foundation.combinedClickable"), False),
-    ("SurfaceCard onLongClick param", comp_param("SurfaceCard"), False),
-    ("SurfaceCard OptIn", comp_optin, False),
-    ("SurfaceCard click modifier", comp_click, False),
-    ("SettingsItemCard onLongClick param", comp_param("SettingsItemCard"), False),
-    ("SettingsItemCard passes onLongClick", comp_pass, False),
+    ("imports ExperimentalFoundationApi", imp("androidx.compose.foundation.ExperimentalFoundationApi")),
+    ("imports combinedClickable", imp("androidx.compose.foundation.combinedClickable")),
+    ("SurfaceCard onLongClick param", comp_param("SurfaceCard")),
+    ("SurfaceCard OptIn", comp_optin),
+    ("SurfaceCard click modifier", comp_click),
+    ("SettingsItemCard onLongClick param", comp_param("SettingsItemCard")),
+    ("SettingsItemCard passes onLongClick", comp_pass),
 ]
 
 
@@ -2927,16 +2927,16 @@ def build_plan(ws):
     # Newest layout: the Patching section of the settings page, whose Expert mode switch the skip row follows
     adv = ws.find(r"\bfun\s+PatchingSection\s*\(", P + "ui/screen/settings/SettingsPage.kt")
     skip_edits = [
-        ("skip signing state", patching_state, False),
-        ("skip signing switch", patching_switch, False),
-        ("icon imports", icon_imports, False),
+        ("skip signing state", patching_state),
+        ("skip signing switch", patching_switch),
+        ("icon imports", icon_imports),
     ]
     if len(adv) != 1:
         adv = ws.find(r"\bfun\s+AdvancedTabContent\s*\(", P + "ui/screen/settings/AdvancedTabContent.kt")
         skip_edits = [
-            ("skip signing state", adv_state, False),
-            ("skip signing switch", adv_switch, False),
-            ("icon imports", icon_imports, False),
+            ("skip signing state", adv_state),
+            ("skip signing switch", adv_switch),
+            ("icon imports", icon_imports),
         ]
     if len(adv) != 1:
         # Older layouts split the tab into sections, the expert-only rows living with the GitHub token
@@ -3000,23 +3000,21 @@ def build_plan(ws):
     if FORK_REPO:
         consts = locate("Constants", r"\bconst\s+val\s+MANAGER_RELEASE_JSON_URL\b", P + "util/Constants.kt")
         api = locate("ReleaseAPI.checkAppUpdate", r"\bsuspend\s+fun\s+(?:checkAppUpdate|getAppUpdate)\s*\(", P + "network/api/ReleaseAPI.kt")
-        gms_files = ws.find(GMS_RX.pattern, None, tuple(x for x in (vm, app) if x), True)
+        gms_files = ws.find(GMS_RX.pattern, None, (), True)
         if not gms_files:
             problems.append("cannot locate the Google Play services check (isGooglePlayServicesAvailable)")
 
     strings = ws.main / "res" / "values" / "strings.xml"
     gradle = ws.root / "app" / "build.gradle.kts"
     gservices = ws.root / "app" / "google-services.json"
-    for p in (strings, gradle):
+    for p in (strings, gradle, gservices):
         if not p.is_file():
             problems.append("missing " + str(p.relative_to(ws.root)))
     if problems:
         return None, problems
     ws.load(strings)
     ws.load(gradle)
-    has_gservices = gservices.is_file()
-    if has_gservices:
-        ws.load(gservices)
+    ws.load(gservices)
 
     ns = re.search(r'\bnamespace\s*=\s*"([^"]+)"', ws.get(gradle))
     idm = re.search(r'\bapplicationId\s*=\s*"([^"]+)"', ws.get(gradle))
@@ -3030,6 +3028,8 @@ def build_plan(ws):
 
     symbols = ws.find(r"^import\s+com\.composables\.icons\.materialsymbols\.MaterialSymbols\s*$",
                       P + "ui/screen/home/HomeAppsToolbar.kt")
+    if not symbols:
+        return None, ["cannot locate the MaterialSymbols import (HomeAppsToolbar.kt)"]
     ICON.clear()
     ICON.update(ICONS_SYMBOLS if symbols else ICONS_MATERIAL)
 
@@ -3074,35 +3074,33 @@ def build_plan(ws):
         return out
 
     plan.append(("res/values/strings.xml", strings, [
-        ("favorite strings", strings_edit(FAVORITE_STRINGS, "expert_mode_universal_patches"), False),
-        ("skip signing strings", strings_edit(SIGNING_STRINGS, "settings_advanced_strip_unused_libs_description"), False),
-        ("app name", app_name_edit, False),
-        ("select APK button string", strings_edit(APK_BUTTON_STRINGS, "home_other_apps_action"), False),
-        ("selection bar strings", strings_edit(SELECTION_STRINGS, "expert_mode_search"), False),
-        ("patch update interval strings", strings_edit(PATCH_INTERVAL_STRINGS, "settings_advanced_update_interval"), False),
-        ("pin strings", strings_edit(PIN_STRINGS, "sources_management_source_disabled"), False),
+        ("favorite strings", strings_edit(FAVORITE_STRINGS, "expert_mode_universal_patches")),
+        ("skip signing strings", strings_edit(SIGNING_STRINGS, "settings_advanced_strip_unused_libs_description")),
+        ("app name", app_name_edit),
+        ("select APK button string", strings_edit(APK_BUTTON_STRINGS, "home_other_apps_action")),
+        ("selection bar strings", strings_edit(SELECTION_STRINGS, "expert_mode_search")),
+        ("patch update interval strings", strings_edit(PATCH_INTERVAL_STRINGS, "settings_advanced_update_interval")),
+        ("pin strings", strings_edit(PIN_STRINGS, "sources_management_source_disabled")),
     ]))
-    plan.append(("app/build.gradle.kts", gradle, [("applicationId", app_id_edit, False)]))
-    if has_gservices:
-        plan.append(("app/google-services.json", gservices, [("package_name", gservices_edit(upstream), False)]))
+    plan.append(("app/build.gradle.kts", gradle, [("applicationId", app_id_edit)]))
+    plan.append(("app/google-services.json", gservices, [("package_name", gservices_edit(upstream))]))
     plan.append((str(prefs.relative_to(ws.root)), prefs,
-                 PREFS_EDITS + ([("update interval default", interval_default_edit, False)] if FORK_REPO else [])))
+                 PREFS_EDITS + ([("update interval default", interval_default_edit)] if FORK_REPO else [])))
     plan.append((str(vm.relative_to(ws.root)), vm,
-                 [("setSkipApkSigning", vm_edit, False)]
-                 + ([("update worker without GMS gate", no_gms_edit, True)] if FORK_REPO else [])))
+                 [("setSkipApkSigning", vm_edit)]))
     plan.append((str(adv.relative_to(ws.root)), adv, skip_edits))
     plan.append((str(worker.relative_to(ws.root)), worker, [
-        ("import SignatureRestorer", imp(util_pkg + ".SignatureRestorer"), False),
-        ("signing branch", worker_sign, False),
-        ("auto-install guard", worker_autoinstall, False),
+        ("import SignatureRestorer", imp(util_pkg + ".SignatureRestorer")),
+        ("signing branch", worker_sign),
+        ("auto-install guard", worker_autoinstall),
     ]))
     plan.append((str(pill.relative_to(ws.root)), pill, [
-        ("pill trailing param", pill_param, False),
-        ("pill trailing slot", pill_invoke, False),
+        ("pill trailing param", pill_param),
+        ("pill trailing slot", pill_invoke),
     ]))
     plan.append((str(nav.relative_to(ws.root)), nav, [
-        ("scaffold trailingAction param", nav_param, False),
-        ("pill trailing pass-through", nav_pass, False),
+        ("scaffold trailingAction param", nav_param),
+        ("pill trailing pass-through", nav_pass),
     ]))
     land = ws.find(r"\bfun\s+isLandscape\s*\(", P + "ui/screen/shared/WindowSize.kt")
     land_pkg = package_of(ws.get(land[0])) if land else package_of(ws.get(pill))
@@ -3112,78 +3110,80 @@ def build_plan(ws):
     if not legacy_flag and len(header) != 1:
         return None, ["cannot locate the toolbar button (showOtherAppsButton flag / HomeHeader)"]
     home_edits = [
-        ("pickApkFromFile extract", home_extract, False),
-        ("trailing APK button", home_trailing, False),
+        ("pickApkFromFile extract", home_extract),
+        ("trailing APK button", home_trailing),
     ]
     if legacy_flag:
         home_edits += [
-            ("toolbar button landscape only", home_flags, False),
-            ("import isLandscape", imp(land_pkg + ".isLandscape"), False),
+            ("toolbar button landscape only", home_flags),
+            ("import isLandscape", imp(land_pkg + ".isLandscape")),
         ]
-    home_edits.append(("import FloatingTrailingAction", imp(helper_pkg + ".FloatingTrailingAction"), False))
+    home_edits.append(("import FloatingTrailingAction", imp(helper_pkg + ".FloatingTrailingAction")))
     plan.append((str(home.relative_to(ws.root)), home, home_edits))
     if not legacy_flag:
         plan.append((str(header[0].relative_to(ws.root)), header[0], [
-            ("toolbar button landscape only", header_flags, False),
-            ("import isLandscape", imp(land_pkg + ".isLandscape"), False),
+            ("toolbar button landscape only", header_flags),
+            ("import isLandscape", imp(land_pkg + ".isLandscape")),
         ]))
     plan.append((str(app.relative_to(ws.root)), app, [
-        ("patch update throttle", app_gate, False),
-        ("import PatchUpdateThrottle", imp(package_of(ws.get(prefs)) + ".PatchUpdateThrottle"), False),
-    ] + ([("update worker without GMS gate", no_gms_edit, True)] if FORK_REPO else [])))
+        ("patch update throttle", app_gate),
+        ("import PatchUpdateThrottle", imp(package_of(ws.get(prefs)) + ".PatchUpdateThrottle")),
+    ]))
     if FORK_REPO:
-        plan.append((str(consts.relative_to(ws.root)), consts, [("fork update source", update_source_edit, False)]))
-        plan.append((str(api.relative_to(ws.root)), api, [("stable channel accepts dev versions", prerelease_filter_edit, False)]))
+        plan.append((str(consts.relative_to(ws.root)), consts, [("fork update source", update_source_edit)]))
+        plan.append((str(api.relative_to(ws.root)), api, [("stable channel accepts dev versions", prerelease_filter_edit)]))
         for g in gms_files:
-            plan.append((str(g.relative_to(ws.root)), g, [("update worker without GMS gate", no_gms_edit, False)]))
-    plan.append((str(updates.relative_to(ws.root)), updates, [("patch update interval row", updates_row, False)]))
-    plan.append((str(bundle_repo.relative_to(ws.root)), bundle_repo, [("bundle metadata read in parallel", bundle_metadata_parallel, False)]))
+            plan.append((str(g.relative_to(ws.root)), g, [("update worker without GMS gate", no_gms_edit)]))
+    plan.append((str(updates.relative_to(ws.root)), updates, [("patch update interval row", updates_row)]))
+    plan.append((str(bundle_repo.relative_to(ws.root)), bundle_repo, [("bundle metadata read in parallel", bundle_metadata_parallel)]))
     plan.append((str(hbar.relative_to(ws.root)), hbar, [
-        ("header searchFirst param", hbar_param, False),
-        ("header search toggle ahead of actions", hbar_layout, False),
+        ("header searchFirst param", hbar_param),
+        ("header search toggle ahead of actions", hbar_layout),
     ]))
     plan.append((str(phead.relative_to(ws.root)), phead, [
-        ("page header searchFirst param", phead_param, False),
-        ("page header searchFirst pass-through", phead_pass, False),
+        ("page header searchFirst param", phead_param),
+        ("page header searchFirst pass-through", phead_pass),
     ]))
     page_edits = [
-        ("sources header search first", sources_search_first, False),
-        ("sources header add button landscape only", sources_add_landscape, False),
-        ("import isLandscape", imp(land_pkg + ".isLandscape"), False),
+        ("sources header search first", sources_search_first),
+        ("sources header add button landscape only", sources_add_landscape),
+        ("import isLandscape", imp(land_pkg + ".isLandscape")),
     ] + ([
-        ("sources sort and filter as a dropdown", sources_sort_dropdown, True),
-        ("import ListOptionsMenuButton", imp(package_of(ws.get(pill)) + ".ListOptionsMenuButtons"), False),
+        ("sources sort and filter as a dropdown", sources_sort_dropdown),
+        ("import ListOptionsMenuButton", imp(package_of(ws.get(pill)) + ".ListOptionsMenuButtons")),
     ] if symbols else [])
     pin_imports = [
-        ("import pinned source icons", imp("com.composables.icons.materialsymbols.roundedfilled.*"), False),
-        ("import rounded icons", imp("com.composables.icons.materialsymbols.rounded.*"), False),
-        ("import ActionPillColors", imp(package_of(ws.get(pill)) + ".ActionPillColors"), False),
+        ("import pinned source icons", imp("com.composables.icons.materialsymbols.roundedfilled.*")),
+        ("import rounded icons", imp("com.composables.icons.materialsymbols.rounded.*")),
+        ("import ActionPillColors", imp(package_of(ws.get(pill)) + ".ActionPillColors")),
     ]
     if symbols and srccard == srcpage:
-        page_edits += [("sources pin button and pinned-first order", sources_pin, False)] + pin_imports
+        page_edits += [("sources pin button and pinned-first order", sources_pin)] + pin_imports
     elif symbols:
-        page_edits += [("sources pinned-first order", sources_pin_page, False)]
+        page_edits += [("sources pinned-first order", sources_pin_page)]
     plan.append((str(srcpage.relative_to(ws.root)), srcpage, page_edits))
     if symbols and srccard != srcpage:
         plan.append((str(srccard.relative_to(ws.root)), srccard,
-                     [("sources pin button and pin mark", sources_pin_card, False)] + pin_imports))
-    plan.append((str(addpanel.relative_to(ws.root)), addpanel, [("add source panel full screen", add_panel_full, False)]))
+                     [("sources pin button and pin mark", sources_pin_card)] + pin_imports))
+    plan.append((str(addpanel.relative_to(ws.root)), addpanel, [("add source panel full screen", add_panel_full)]))
     host_path = host_ext[0]
     ws.ensure(host_path)
-    plan.append((str(host_path.relative_to(ws.root)), host_path, [("quiet universal default notice", host_quiet_universal, False)]))
-    plan.append((str(selext.relative_to(ws.root)), selext, [("expert bundles with app patches first", bundles_app_first, False)]))
+    plan.append((str(host_path.relative_to(ws.root)), host_path, [("quiet universal default notice", host_quiet_universal)]))
+    plan.append((str(selext.relative_to(ws.root)), selext, [("expert bundles with app patches first", bundles_app_first)]))
     plan.append((str(comps.relative_to(ws.root)), comps, COMPONENT_EDITS))
     plan.append((str(card.relative_to(ws.root)), card, [
-        ("PatchCard params", card_params, False),
-        ("PatchCard long-press", card_longclick, False),
-        ("PatchCard star", card_star, False),
+        ("PatchCard params", card_params),
+        ("PatchCard long-press", card_longclick),
+        ("PatchCard star", card_star),
     ]))
     for d in dialogs:
-        plan.append((str(d.relative_to(ws.root)), d, [("favorites wiring", make_dialog_edit(helper_pkg), False)]))
+        plan.append((str(d.relative_to(ws.root)), d, [("favorites wiring", make_dialog_edit(helper_pkg))]))
     expert_dlg = ws.find(r"\bclass\s+ExpertSelectionPanel\b", P + "ui/screen/home/ExpertModeDialog.kt")
-    if symbols and len(expert_dlg) == 1:
+    if symbols:
+        if len(expert_dlg) != 1:
+            return None, ["cannot locate ExpertSelectionPanel (ExpertModeDialog.kt)"]
         plan.append((str(expert_dlg[0].relative_to(ws.root)), expert_dlg[0], [
-            ("expert selection bar under the source tabs", expert_bar_all, True),
+            ("expert selection bar under the source tabs", expert_bar_all),
         ]))
 
     new_files = [
@@ -3253,13 +3253,10 @@ def main():
     for label, path, edits in plan:
         cur = ws.get(path)
         bad = []
-        for desc, fn, optional in edits:
+        for desc, fn in edits:
             r = fn(cur)
             if r is None:
-                if optional:
-                    note("%s: '%s' anchor not found, skipped" % (label, desc))
-                else:
-                    bad.append(desc)
+                bad.append(desc)
             else:
                 cur = r
         if bad:
