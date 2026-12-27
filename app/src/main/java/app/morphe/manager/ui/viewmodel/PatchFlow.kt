@@ -358,7 +358,7 @@ class PatchFlow(
         // stop being offered for this app, so the dialog has nothing left to ask next time.
         // Written before moving on, so the APK dialog already counts them as hidden
         if (rememberChoice) {
-            val offeredUids = dialog.candidates.mapTo(mutableSetOf()) { (bundle, _) -> bundle.uid }
+            val offeredUids = dialog.candidates.mapTo(mutableSetOf()) { [bundle, _] -> bundle.uid }
             withContext(Dispatchers.IO) {
                 sourceMuteRepository.keepOnly(packageName, bundleUid, offeredUids)
             }
@@ -1117,8 +1117,9 @@ class PatchFlow(
         // the run will save it to anyway. A copy yet to be built has none, and writing it to the
         // app instead would hand the app the copy's patches. Only the bundles offered by the
         // dialog are covered by this selection, so bundles that were disabled or held back at
-        // patch time keep whatever the user saved for them earlier
-        pendingConfigurationKey(
+        // patch time keep whatever the user saved for them earlier. Simple mode opens the dialog
+        // without what is saved, and would replace it with the few patches picked there
+        if (isExpertMode()) pendingConfigurationKey(
             originalPackageName = selectedApp.packageName,
             repatchedPackageName = session?.repatchPackageName,
             selectsRename = finalPatches.selectsRename(bundles::patchDeclaresPackageName)

@@ -26,7 +26,6 @@ import app.morphe.manager.domain.apk.InstalledApkInfo
 import app.morphe.manager.domain.apk.LocalApkSources
 import app.morphe.manager.domain.apk.PM
 import app.morphe.manager.domain.apk.SavedApkInfo
-import app.morphe.manager.domain.apk.exportData
 import app.morphe.manager.domain.batch.*
 import app.morphe.manager.domain.bundles.AppVersionCatalog
 import app.morphe.manager.domain.bundles.BundledAppTarget
@@ -706,7 +705,8 @@ class BatchPatcherViewModel(
             appName = item.appName,
             bundles = bundles,
             savedSelection = item.selection,
-            changes = savedConfiguration.changes(item.configurationKey, bundles),
+            changes = if (prefs.useExpertMode.get()) savedConfiguration.changes(item.configurationKey, bundles)
+            else PatchChanges(),
             initialOptions = item.options,
             // The plan was resolved against this app's install target, so the editor has to
             // lock patches by the same rules the run will be executed with
@@ -752,7 +752,7 @@ class BatchPatcherViewModel(
         coordinator.chooseSource(pick.item.id, bundleUid)
         viewModelScope.launch {
             if (rememberChoice) {
-                val offered = pick.choices.mapTo(mutableSetOf()) { (bundle, _) -> bundle.uid }
+                val offered = pick.choices.mapTo(mutableSetOf()) { [bundle, _] -> bundle.uid }
                 sourceMuteRepository.keepOnly(pick.item.packageName, bundleUid, offered)
             }
             showApkChoice(pick.item, bundleUid)
@@ -964,7 +964,7 @@ class BatchPatcherViewModel(
                     }
                 }
                 candidates to skips
-            }.collect { (candidates, skips) ->
+            }.collect { [candidates, skips] ->
                 autoDownloadCandidates = candidates
                 autoDownloadSkips = skips
             }

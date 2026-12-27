@@ -26,6 +26,7 @@ import app.morphe.manager.data.room.bundles.PatchBundleEntity
 import app.morphe.manager.data.room.bundles.PatchBundleProperties
 import app.morphe.manager.data.room.bundles.Source
 import app.morphe.manager.domain.bundles.*
+import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.usesPrerelease
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.notification.UpdateNotificationDelivery
 import app.morphe.manager.patcher.patch.BundleAppMetadata
@@ -55,6 +56,7 @@ import java.util.concurrent.ConcurrentHashMap
 import app.morphe.manager.data.room.bundles.Source as SourceInfo
 import app.morphe.manager.domain.backup.BundleSnapshot
 import app.morphe.manager.domain.repository.BlocklistRepository.Companion.entryFor
+import app.morphe.manager.domain.selection.PatchSelectionUtils.inSourceOrder
 import app.morphe.manager.notification.UserMessages
 
 class PatchBundleRepository(
@@ -168,7 +170,7 @@ class PatchBundleRepository(
         val narrowTo = readFormFactor
             ?.takeIf { bundles.values.any { it.patches.splitsBuildsOf(packageName) } }
             ?.invoke()
-        bundles.map { (_, bundleInfo) ->
+        bundles.map { [_, bundleInfo] ->
             bundleInfo.forPackage(packageName, version, versionCode, narrowTo)
         }
     }
@@ -222,14 +224,14 @@ class PatchBundleRepository(
                     .filter { it.include }
                     .mapTo(mutableSetOf()) { it.name }
             }
-            .filter { (_, patches) -> patches.isNotEmpty() }
+            .filter { [_, patches] -> patches.isNotEmpty() }
 
     /**
      * [PatchBundleSource.Extensions.patchSourceHeaders] for the sources [uids], or when there are
      * none for every source with patches for [packageName].
      */
     suspend fun patchSourceHeaders(packageName: String, uids: Collection<Int>): PatchSourceHeaders? {
-        val wanted = uids.ifEmpty { simpleSourceChoices(packageName).map { (bundle, _) -> bundle.uid } }
+        val wanted = uids.ifEmpty { simpleSourceChoices(packageName).map { [bundle, _] -> bundle.uid } }
         val byUid = sources.value.associateBy { it.uid }
         return PatchBundleSource.patchSourceHeaders(wanted.distinct().mapNotNull { byUid[it] })
     }
@@ -282,7 +284,7 @@ class PatchBundleRepository(
     fun snapshotSelection(selection: PatchSelection): SelectionPayload {
         val sourcesByUid = sources.value.associateBy { it.uid }
         return SelectionPayload(
-            bundles = selection.map { (bundleUid, patches) ->
+            bundles = selection.inSourceOrder(sourcesByUid.keys.toList()).map { [bundleUid, patches] ->
                 val source = sourcesByUid[bundleUid]
                 SelectionPayload.BundleSelection(
                     bundleUid = bundleUid,
@@ -323,7 +325,7 @@ class PatchBundleRepository(
             "Sync names"
         ) { state ->
             val ready = state as? BundleState.Ready ?: return@dispatchAction state
-            val nameChanges = ready.sources.mapNotNull { (_, src) ->
+            val nameChanges = ready.sources.mapNotNull { [_, src] ->
                 if (!src.isNameOutOfDate) return@mapNotNull null
                 val newName = src.patchBundle?.manifest?.name?.takeIf { it != src.name }
                     ?: return@mapNotNull null
@@ -332,7 +334,7 @@ class PatchBundleRepository(
             }
             val sources = ready.sources.toMutableMap()
             val info = ready.info.toMutableMap()
-            nameChanges.forEach { (uid, name) ->
+            nameChanges.forEach { [uid, name] ->
                 updateDb(uid) { it.copy(name = name) }
                 sources[uid] = sources[uid]!!.copy(name = name)
                 info[uid] = info[uid]?.copy(name = name) ?: return@forEach
@@ -348,7 +350,7 @@ class PatchBundleRepository(
         ) { state ->
             val ready = state as? BundleState.Ready ?: return@dispatchAction state
             // Read from the sources as they are now, as actions queued ahead may have changed them
-            val unread = ready.sources.filter { (uid, src) -> uid !in ready.info && src.patchBundle != null }
+            val unread = ready.sources.filter { [uid, src] -> uid !in ready.info && src.patchBundle != null }
             if (unread.isEmpty()) return@dispatchAction state
             ready.copy(info = ready.info.puttingAll(loadMetadata(unread)))
         }
@@ -381,7 +383,7 @@ class PatchBundleRepository(
 
     private suspend fun loadMetadata(sources: Map<Int, PatchBundleSource>): Map<Int, PatchBundleInfo.Global> {
         // Map bundles -> sources
-        val map = sources.mapNotNull { (_, src) ->
+        val map = sources.mapNotNull { [_, src] ->
             (src.patchBundle ?: return@mapNotNull null) to src
         }.toMap()
 
@@ -389,7 +391,7 @@ class PatchBundleRepository(
 
         val failures = mutableListOf<Pair<Int, Throwable>>()
 
-        val metadata = map.mapNotNull { (bundle, src) ->
+        val metadata = map.mapNotNull { [bundle, src] ->
             try {
                 src.uid to PatchBundleInfo.Global(
                     name = src.displayTitle,
@@ -434,7 +436,7 @@ class PatchBundleRepository(
             dispatchAction("Mark bundles as failed") { state ->
                 val ready = state as? BundleState.Ready ?: return@dispatchAction state
                 ready.copy(sources = ready.sources.mutate {
-                    failures.forEach { (uid, throwable) ->
+                    failures.forEach { [uid, throwable] ->
                         it[uid] = it[uid]?.copy(error = throwable) ?: return@forEach
                     }
                 })
@@ -689,7 +691,7 @@ class PatchBundleRepository(
             // After store is updated, trigger update for bundles that were just enabled
             if (beingEnabledUids.isNotEmpty()) {
                 Log.d(LOG_TAG, "Triggering update for re-enabled bundles: $beingEnabledUids")
-                updater.start(
+                queueUpdate(
                     BundleUpdateRequest(
                         target = BundleUpdateTarget(custom = { bundle ->
                             val matches = bundle.uid in beingEnabledUids && bundle.enabled
@@ -709,20 +711,25 @@ class PatchBundleRepository(
             val ready = state as? BundleState.Ready ?: return@dispatchAction state
             val sources = ready.sources.toMutableMap()
             val info = ready.info.toMutableMap()
-            bundles.forEach {
-                dao.remove(it.uid)
-                directoryOf(it.uid).deleteRecursively()
-                forgetBundle(it.uid)
-                sources.remove(it.uid)
-                info.remove(it.uid)
-            }
-
             val removedUids = bundles.map { it.uid }.toSet()
-            updater.forgetErrors(removedUids)
-            updater.cancel(removedUids)
+            takeOffDisk(removedUids)
+            sources -= removedUids
+            info -= removedUids
 
             ready.copy(sources = sources.toPersistentMap(), info = info.toPersistentMap())
         }
+
+    /** Removes the sources [uids] with everything kept for them. The state is left to the caller. */
+    private suspend fun takeOffDisk(uids: Set<Int>) {
+        // A download still running would bring the directory back
+        updater.cancel(uids)
+        uids.forEach { uid ->
+            dao.remove(uid)
+            directoryOf(uid).deleteRecursively()
+            forgetBundle(uid)
+        }
+        updater.forgetErrors(uids)
+    }
 
     enum class DisplayNameUpdateResult {
         SUCCESS,
@@ -786,7 +793,8 @@ class PatchBundleRepository(
      * or [JsonPatchBundle] has one, any other uid is left alone in memory.
      *
      * The enabled sources are redownloaded in one pass, so the new channel takes effect at once;
-     * a disabled one picks it up once enabled again, see [disable].
+     * a disabled one picks it up once enabled again, see [disable]. One already on the channel
+     * asked for has nothing to download.
      */
     suspend fun setUsePrerelease(uids: Set<Int>, usePrerelease: Boolean) {
         if (uids.isEmpty()) return
@@ -804,7 +812,9 @@ class PatchBundleRepository(
             val switched = mutableSetOf<Int>()
             val sources = ready.sources.mutate { mut ->
                 uids.forEach { uid ->
-                    val updated = when (val src = mut[uid]) {
+                    val src = mut[uid]
+                    if (src?.usesPrerelease == usePrerelease) return@forEach
+                    val updated = when (src) {
                         is APIPatchBundle -> src.copy(usePrerelease = usePrerelease)
                         is JsonPatchBundle -> src.copy(usePrerelease = usePrerelease)
                         else -> return@forEach
@@ -816,7 +826,7 @@ class PatchBundleRepository(
                 }
             }
             if (switched.isNotEmpty()) {
-                updater.start(BundleUpdateRequest(target = BundleUpdateTarget(uids = switched), force = true))
+                queueUpdate(BundleUpdateRequest(target = BundleUpdateTarget(uids = switched), force = true))
             }
             ready.copy(sources = sources)
         }
@@ -1029,7 +1039,9 @@ class PatchBundleRepository(
                 is RemoteUrlCheck.Accepted -> check.endpoint
             }
 
-            // Whatever the old link left behind, such as a refused release, is of no use to the new one
+            // Whatever the old link left behind, such as a refused release or a download still
+            // running, is of no use to the new one
+            updater.cancel(setOf(current.uid))
             directoryOf(current.uid).deleteRecursively()
             forgetBundle(current.uid)
             updater.forgetErrors(setOf(current.uid))
@@ -1100,7 +1112,7 @@ class PatchBundleRepository(
             Triple(remote.endpoint, remote.name, entry)
         }
         Log.d(LOG_TAG, "logBlockedSources: blocked=${blocked.size}, matched=${matched.size}")
-        matched.forEach { (endpoint, name, entry) ->
+        matched.forEach { [endpoint, name, entry] ->
             Log.i(LOG_TAG, "Blocked source disabled: $name endpoint=$endpoint reason=${entry.reason}")
         }
     }
@@ -1130,7 +1142,7 @@ class PatchBundleRepository(
         val normalizedInput = runCatching { SourceUrl.normalizeBundleUrl(endpoint) }
             .getOrElse { endpoint.lowercase(Locale.US) }
         return (store.state.value as? BundleState.Ready)?.sources?.entries
-            ?.firstOrNull { (_, src) ->
+            ?.firstOrNull { [_, src] ->
                 (src as? RemotePatchBundle)?.let { bundle ->
                     runCatching { SourceUrl.normalizeBundleUrl(bundle.endpoint) }
                         .getOrElse { bundle.endpoint.lowercase(Locale.US) } == normalizedInput
@@ -1149,14 +1161,12 @@ class PatchBundleRepository(
         allowUnsafeNetwork: Boolean = false,
     ) {
         val uids = sources.map { it.uid }.toSet()
-        store.dispatch(
-            Update(
-                BundleUpdateRequest(
-                    target = BundleUpdateTarget(uids = uids),
-                    force = force,
-                    showMessage = showMessage,
-                    allowUnsafeNetwork = allowUnsafeNetwork,
-                )
+        queueUpdate(
+            BundleUpdateRequest(
+                target = BundleUpdateTarget(uids = uids),
+                force = force,
+                showMessage = showMessage,
+                allowUnsafeNetwork = allowUnsafeNetwork,
             )
         )
     }
@@ -1166,7 +1176,7 @@ class PatchBundleRepository(
      * jar of the current version, which a plain version check would keep, so it is downloaded again.
      */
     suspend fun updateOrRepair(sources: List<RemotePatchBundle>, showMessage: Boolean = false) {
-        val (failed, loaded) = sources.partition { it.state is PatchBundleSource.State.Failed }
+        val [failed, loaded] = sources.partition { it.state is PatchBundleSource.State.Failed }
         if (failed.isNotEmpty()) update(*failed.toTypedArray(), force = true, showMessage = showMessage)
         if (loaded.isNotEmpty()) update(*loaded.toTypedArray(), showMessage = showMessage)
     }
@@ -1246,8 +1256,9 @@ class PatchBundleRepository(
     }
 
     private suspend fun installUpdates(updated: Map<RemotePatchBundle, PatchBundleDownloadResult>) =
-        dispatchAction("Apply updated bundles") {
-            updated.forEach { (src, downloadResult) ->
+        // Awaited, as an update that follows compares the releases with the versions this one sets
+        dispatchAction("Apply updated bundles", await = true) {
+            updated.forEach { [src, downloadResult] ->
                 if (dao.getProps(src.uid) == null) return@forEach
                 val rawName = runCatching {
                     PatchBundle(src.patchesJarFile.absolutePath).manifest?.name
@@ -1267,6 +1278,12 @@ class PatchBundleRepository(
 
             doReload()
         }
+
+    /**
+     * Starts [request] through the store queue. Asked for from within an action, the update then
+     * reads the sources as that action leaves them.
+     */
+    private suspend fun queueUpdate(request: BundleUpdateRequest) = store.dispatch(Update(request))
 
     private inner class Update(private val request: BundleUpdateRequest) : Action<BundleState> {
         override fun toString() = if (request.force) "Redownload remote bundles" else "Update check"
@@ -1294,7 +1311,7 @@ class PatchBundleRepository(
 
         /** What the sources patching uses hold: enabled and off the blocklist. */
         val enabledInfo: Map<Int, PatchBundleInfo.Global> =
-            info.filter { (uid, bundle) -> bundle.enabled && uid !in blocked }
+            info.filter { [uid, bundle] -> bundle.enabled && uid !in blocked }
 
         /** The sources patching uses, in the order the user arranged them. */
         val enabledSources: List<PatchBundleSource> = sources.filter { it.uid in enabledInfo }
@@ -1425,18 +1442,12 @@ class PatchBundleRepository(
                 val toRemove = customRemotes
                     .filter { it.endpoint.lowercase(Locale.US) !in incomingEndpoints }
                 if (toRemove.isNotEmpty()) {
-                    toRemove.forEach { bundle ->
-                        dao.remove(bundle.uid)
-                        directoryOf(bundle.uid).deleteRecursively()
-                        forgetBundle(bundle.uid)
-                    }
                     val removedUids = toRemove.map { it.uid }.toSet()
+                    takeOffDisk(removedUids)
                     removedUids.forEach { uid ->
                         togglesChanged = prereleaseUids.toggleUid(uid, false) || togglesChanged
                         togglesChanged = experimentalUids.toggleUid(uid, false) || togglesChanged
                     }
-                    updater.forgetErrors(removedUids)
-                    updater.cancel(removedUids)
                     changedAny = true
                 }
             }
@@ -1512,7 +1523,7 @@ class PatchBundleRepository(
 
             val newState = doReload()
 
-            updater.start(
+            queueUpdate(
                 BundleUpdateRequest(
                     target = BundleUpdateTarget(custom = { bundle ->
                         bundle.uid != DEFAULT_SOURCE_UID &&

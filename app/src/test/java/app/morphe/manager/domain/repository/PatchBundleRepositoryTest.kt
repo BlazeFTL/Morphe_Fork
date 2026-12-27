@@ -22,13 +22,17 @@ import app.morphe.manager.domain.bundles.PatchBundleSource
 import app.morphe.manager.domain.bundles.RemotePatchBundle
 import app.morphe.manager.domain.bundles.RemoteSourceRejection
 import app.morphe.manager.domain.bundles.RemoteUrlCheck
+import app.morphe.manager.domain.bundles.makeReplaceable
 import app.morphe.manager.domain.manager.AutoUpdates
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.PatchBundleRepository.BundleState
 import app.morphe.manager.domain.repository.PatchBundleRepository.Companion.DEFAULT_SOURCE_UID
 import app.morphe.manager.domain.repository.PatchBundleRepository.LocalFileCheck
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -59,6 +63,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /** The repository on its real dependencies, with only the network answered from [pages]. */
@@ -74,10 +79,14 @@ class PatchBundleRepositoryTest {
     @Volatile
     private var downloads = CountDownLatch(0)
 
+    // Holds back the manifest of every source until opened
+    @Volatile
+    private var manifests = CountDownLatch(0)
+
     private val client = OkHttpClient.Builder().addInterceptor { chain ->
         val url = chain.request().url.toString()
         requests.getOrPut(url, ::AtomicInteger).incrementAndGet()
-        if (url.endsWith(".mpp")) downloads.await(10, TimeUnit.SECONDS)
+        (if (url.endsWith(".mpp")) downloads else manifests).await(10, TimeUnit.SECONDS)
         val body = pages[url]
         Response.Builder()
             .request(chain.request())
@@ -150,6 +159,7 @@ class PatchBundleRepositoryTest {
     @AfterTest
     fun cleanUp() {
         downloads.countDown()
+        manifests.countDown()
         koin.close()
     }
 
@@ -165,7 +175,7 @@ class PatchBundleRepositoryTest {
 
     @Test
     fun `a source that cannot be reached is reported beside the ones that can`() = test {
-        val (broken, working) = repository.createRemotes(
+        val [broken, working] = repository.createRemotes(
             listOf("https://gone.example.com/patches-bundle.json", publish("one"))
         )
         awaitInstalled(working, "1.0.0")
@@ -225,6 +235,30 @@ class PatchBundleRepositoryTest {
     }
 
     @Test
+    fun `an update that waited for another one does not download its bundles again`() = test {
+        val uid = addSource("one")
+        source(uid)!!.makeReplaceable()
+        publish("one", "2.0.0")
+        downloads = CountDownLatch(1)
+
+        repository.updateCheck(allowUnsafeNetwork = true)
+        repository.activeUpdateUidsFlow.first { uid in it }
+        // Undispatched, so it is waiting on the running update before the download goes on
+        val following = launch(start = CoroutineStart.UNDISPATCHED) {
+            repository.updateCheckAndAwait(allowUnsafeNetwork = true)
+        }
+        downloads.countDown()
+        following.join()
+        awaitInstalled(uid, "2.0.0")
+
+        // One download takes several requests, as many for either version
+        assertEquals(
+            requests["https://one.example.com/1.0.0.mpp"]!!.get(),
+            requests["https://one.example.com/2.0.0.mpp"]!!.get()
+        )
+    }
+
+    @Test
     fun `an update asked for while another source updates follows it`() = test {
         downloads = CountDownLatch(1)
         val first = repository.createRemotes(listOf(publish("one"))).single()
@@ -237,6 +271,22 @@ class PatchBundleRepositoryTest {
     }
 
     @Test
+    fun `only a source that changes its channel is downloaded again`() = test {
+        val uid = addSource("one")
+        downloads = CountDownLatch(1)
+
+        repository.setUsePrerelease(setOf(uid), false)
+        repository.setUsePrerelease(setOf(uid), true)
+        repository.activeUpdateUidsFlow.first { uid in it }
+        downloads.countDown()
+        repository.activeUpdateUidsFlow.first { it.isEmpty() }
+        repository.isUpdatingBundles.first { !it }
+
+        assertTrue(uid.toString() in prefs.bundlePrereleasesEnabled.get())
+        assertEquals(2, requests["https://one.example.com/patches-bundle.json"]!!.get())
+    }
+
+    @Test
     fun `removing a source stops its download and leaves nothing behind`() = test {
         downloads = CountDownLatch(1)
         val uid = repository.createRemotes(listOf(publish("one"))).single()
@@ -245,8 +295,39 @@ class PatchBundleRepositoryTest {
         repository.remove(source(uid)!!)
         repository.bundleState.first { (it as? BundleState.Ready)?.sources?.containsKey(uid) == false }
 
-        assertNull(repository.bundleUpdateProgress.first { it == null })
+        // Neither running nor shown as failed
+        assertNull(repository.bundleUpdateProgress.value)
         assertTrue(!directory.exists())
+    }
+
+    @Test
+    fun `removing one of the sources updating leaves nothing of it behind`() = test {
+        manifests = CountDownLatch(1)
+        val links = listOf(publish("one"), publish("two"))
+        val [removed, kept] = repository.createRemotes(links)
+        repository.activeUpdateUidsFlow.first { removed in it }
+        while (requests[links.first()] == null) delay(10.milliseconds)
+        val directory = source(removed)!!.patchesJarFile.parentFile!!
+        repository.remove(source(removed)!!)
+        repository.bundleState.first { (it as? BundleState.Ready)?.sources?.containsKey(removed) == false }
+        manifests.countDown()
+        awaitInstalled(kept, "1.0.0")
+        repository.isUpdatingBundles.first { !it }
+
+        assertTrue(!directory.exists())
+    }
+
+    @Test
+    fun `a link changed during an update is the one downloaded from`() = test {
+        manifests = CountDownLatch(1)
+        val [changed, other] = repository.createRemotes(listOf(publish("one"), publish("two")))
+        repository.activeUpdateUidsFlow.first { changed in it }
+        repository.changeRemoteLink(source(changed)!!, publish("three", "3.0.0"))
+        repository.bundleState.first { source(changed)?.endpoint?.contains("three") == true }
+        manifests.countDown()
+
+        awaitInstalled(changed, "3.0.0")
+        awaitInstalled(other, "1.0.0")
     }
 
     @Test
@@ -261,6 +342,8 @@ class PatchBundleRepositoryTest {
         assertEquals("1.0.0", source(uid)!!.installedVersionSignature)
     }
 
+    // The getter of the property the IDE suggests is protected
+    @Suppress("UsePropertyAccessSyntax")
     @Test
     fun `an update without a connection says so`() = test {
         shadowOf(app.getSystemService(ConnectivityManager::class.java)).setDefaultNetworkActive(false)
@@ -268,6 +351,18 @@ class PatchBundleRepositoryTest {
         repository.updateCheckAndAwait()
 
         assertEquals(BundleUpdateResult.NoInternet, repository.bundleUpdateProgress.value?.result)
+    }
+
+    @Test
+    fun `a build records its sources in the order the user arranged them`() = test {
+        val first = addSource("first")
+        val second = addSource("second")
+        val selection = mapOf(first to setOf("a"), second to setOf("b"))
+
+        repository.reorderBundles(listOf(second, first))
+        repository.sources.first { sources -> sources.map { it.uid }.indexOf(second) < sources.map { it.uid }.indexOf(first) }
+
+        assertEquals(listOf(second, first), repository.snapshotSelection(selection).bundles.map { it.bundleUid })
     }
 
     @Test

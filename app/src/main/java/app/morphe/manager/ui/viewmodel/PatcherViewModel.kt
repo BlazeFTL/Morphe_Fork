@@ -47,6 +47,7 @@ import app.morphe.manager.domain.links.AppLinksStatus
 import app.morphe.manager.domain.manager.PatchOptionsPreferencesManager
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.*
+import app.morphe.manager.domain.selection.PatchSelectionUtils.inSourceOrder
 import app.morphe.manager.domain.selection.PatchSelectionUtils.restrictTo
 import app.morphe.manager.domain.selection.PatchSelectionUtils.validatePatchOptions
 import app.morphe.manager.domain.selection.RenameWarning
@@ -413,7 +414,7 @@ class PatcherViewModel(
         val sanitizedSelection = sanitizeSelection(appliedSelection, scopedBundles)
         val displayNames = patchBundleRepository.sources.first().associate { it.uid to it.displayTitle }
 
-        return sanitizedSelection.keys.mapNotNull { uid ->
+        return sanitizedSelection.inSourceOrder(displayNames.keys.toList()).keys.mapNotNull { uid ->
             val name = (displayNames[uid] ?: scopedBundles[uid]?.name ?: globalBundles[uid]?.name)
                 ?.takeIf { it.isNotBlank() }
                 ?: return@mapNotNull null
@@ -538,7 +539,7 @@ class PatcherViewModel(
     val failureDetails: String
         get() = failureMessage.ifBlank {
             patchRun.report().log
-                .filterNot { (_, message) -> SummarisedLogPrefixes.any { message.startsWith(it) } }
+                .filterNot { [_, message] -> SummarisedLogPrefixes.any { message.startsWith(it) } }
                 .toLogText()
         }
 
@@ -667,7 +668,7 @@ class PatcherViewModel(
         // Checked by name alone: a source that is gone, or one that dropped every patch picked
         // from it, is exactly the case a fallback to the picked names would hide
         val scopedBundles = scopedBundles()
-        val missing = input.selectedPatches.mapValues { (uid, patches) ->
+        val missing = input.selectedPatches.mapValues { [uid, patches] ->
             patches - scopedBundles[uid]?.patches?.mapTo(mutableSetOf()) { it.name }.orEmpty()
         }.filterValues { it.isNotEmpty() }
         if (missing.isNotEmpty()) {
@@ -678,7 +679,7 @@ class PatcherViewModel(
                 return false
             }
             runSelection = input.selectedPatches
-                .mapValues { (uid, patches) -> patches - missing[uid].orEmpty() }
+                .mapValues { [uid, patches] -> patches - missing[uid].orEmpty() }
                 .filterValues { it.isNotEmpty() }
             patchRun.setTotalPatches(patchCount)
         }
@@ -891,24 +892,28 @@ class PatcherViewModel(
      * A configuration describes an install, and every install of an app keeps its own. A run that
      * produced a copy therefore leaves the one it started from untouched: what it writes is a
      * copy, taken at the moment the copy came into being.
+     *
+     * Only expert mode reads it back, so a run of simple mode leaves it as it is.
      */
     private suspend fun persistConfiguration(
         configurationPackageName: String,
         selection: PatchSelection,
         options: Options,
         bundles: Map<Int, PatchBundleInfo.Scoped>
-    ) = savedConfiguration.save(
-        configurationKey = configurationPackageName,
-        selection = selection,
-        scope = input.sourceScope,
-        // Options simple mode keeps in its settings stay there, rather than replacing the ones
-        // saved for the sources they name
-        options = options.takeIf { input.selectedByHand },
-        // Taken here as well as before patching, because a copy starts out with no snapshot of
-        // its own and would flag every patch it was just built with as new
-        seenPatches = bundles.values.patchNamesByUid(),
-        otherBuildPatches = bundles.values.otherBuildPatchesByUid()
-    )
+    ) {
+        if (!input.selectedByHand || !prefs.useExpertMode.get()) return
+
+        savedConfiguration.save(
+            configurationKey = configurationPackageName,
+            selection = selection,
+            scope = input.sourceScope,
+            options = options,
+            // Taken here as well as before patching, because a copy starts out with no snapshot of
+            // its own and would flag every patch it was just built with as new
+            seenPatches = bundles.values.patchNamesByUid(),
+            otherBuildPatches = bundles.values.otherBuildPatchesByUid()
+        )
+    }
 
     override var downloadProgress by savedStateHandle.saveable(
         key = "downloadProgress",
@@ -1195,7 +1200,7 @@ class PatcherViewModel(
         selection: PatchSelection,
         bundles: Map<Int, PatchBundleInfo.Scoped>
     ): PatchSelection = buildMap {
-        selection.forEach { (uid, patches) ->
+        selection.forEach { [uid, patches] ->
             val bundle = bundles[uid]
             if (bundle == null) {
                 // Keep unknown bundles so applied patches stay visible even if the source is missing.
