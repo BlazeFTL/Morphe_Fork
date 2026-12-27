@@ -562,7 +562,7 @@ def bundle_metadata_parallel(src):
     if "parallelMapNotNull" in src:
         return src
     fail_rx = re.compile(r"\bval\s+failures\s*=\s*mutableListOf<Pair<Int,\s*Throwable>>\(\)")
-    map_rx = re.compile(r"(\bval\s+metadata\s*=\s*map\.)mapNotNull(\s*\{\s*\(bundle,\s*src\)\s*->)")
+    map_rx = re.compile(r"(\bval\s+metadata\s*=\s*map\.)mapNotNull(\s*\{\s*[\[(]\s*bundle,\s*src\s*[\])]\s*->)")
     if len(fail_rx.findall(src)) != 1 or len(map_rx.findall(src)) != 1:
         return None
     out = fail_rx.sub("val failures = java.util.Collections.synchronizedList(mutableListOf<Pair<Int, Throwable>>())", src)
@@ -2310,7 +2310,7 @@ def bundles_app_first(src):
     if re.search(r"\bbundle\.incompatible\.isNotEmpty\(\)", region):
         return src
     hits = list(re.finditer(
-        r"(?:compareByDescending<[^\n]*>|\.thenByDescending)\s*\{\s*\(bundle,\s*_\)\s*->\s*bundle\.targetsVersion\s*\}", region))
+        r"(?:compareByDescending<[^\n]*>|\.thenByDescending)\s*\{\s*[\[(]\s*bundle,\s*_\s*[\])]\s*->\s*bundle\.targetsVersion\s*\}", region))
     if len(hits) != 1:
         return None
     a, b = lo + hits[0].start(), lo + hits[0].end()
@@ -2321,7 +2321,7 @@ def bundles_app_first(src):
         new = (
             "// A bundle with a patch of its own for the app, not only universal ones, comes ahead of the rest\n"
             + ind + old.replace("bundle.targetsVersion", cond) + "\n"
-            + ind + "    .thenByDescending { (bundle, _) -> bundle.targetsVersion }"
+            + ind + "    .thenByDescending { [bundle, _] -> bundle.targetsVersion }"
         )
         return src[:a] + new + src[b:]
     lead = src.rfind("\n", 0, a) + 1
@@ -2330,8 +2330,8 @@ def bundles_app_first(src):
         return None
     new = (
         pre + "// A bundle with a patch of its own for the app, not only universal ones, comes ahead of the rest\n"
-        + pre + ".thenByDescending { (bundle, _) -> " + cond + " }\n"
-        + pre + ".thenByDescending { (bundle, _) -> bundle.targetsVersion }"
+        + pre + ".thenByDescending { [bundle, _] -> " + cond + " }\n"
+        + pre + ".thenByDescending { [bundle, _] -> bundle.targetsVersion }"
     )
     return src[:lead] + new + src[b:]
 
