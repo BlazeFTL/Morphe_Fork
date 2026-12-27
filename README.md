@@ -23,7 +23,7 @@
 Script and CI workflows that apply custom features on top of [MorpheApp/morphe-manager](https://github.com/MorpheApp/morphe-manager) (`dev` branch) and build an installable APK, **MorpheFork**.
 
 
-Upstream stays untouched. `patch.py` edits a fresh upstream checkout at build time, so the fork keeps up with upstream without merge conflicts.
+Upstream stays untouched. `patches/patch.py` edits a fresh upstream checkout at build time, so the fork keeps up with upstream without merge conflicts.
 
 
 ## Features
@@ -56,7 +56,7 @@ Installs side by side with the official Morphe Manager.
 ## How it works
 
 
-`patch.py` does not rely on pasted multi-line context. Edits anchor on structure:
+`patches/patch.py` does not rely on pasted multi-line context. Edits anchor on structure:
 
 
 - Files found by declaration (class or function name), path is only a hint
@@ -73,8 +73,8 @@ Installs side by side with the official Morphe Manager.
 
 
 ```bash
-python3 patch.py path/to/morphe-manager
-python3 patch.py path/to/morphe-manager --check
+python3 patches/patch.py path/to/morphe-manager
+python3 patches/patch.py path/to/morphe-manager --check
 ```
 
 
@@ -95,14 +95,14 @@ Runs twice a day (00:00 and 12:00 UTC), on pushes to `main` and `dev`, and on ma
 
 1. Scheduled runs continue only if upstream `dev` has a version that differs from the one published on the `updates` branch and is not recorded in `failed.txt`; pushes and manual runs always build
 2. Checks out this repo and upstream `dev`
-3. Runs `python3 patcher/patch.py source` with `FORK_REPO` set
+3. Runs `python3 patcher/patches/patch.py source` with `FORK_REPO` set
 4. Trims the build to `arm64-v8a` only
 5. Builds the release APK with Gradle (R8 on unless `no_r8` is set)
 6. Uploads the APK as `MorpheFork-V<version>.apk`
 7. When the version changed, or `create_release` is set: publishes a GitHub Release (`v<version>`, prerelease if the version has a suffix) and writes `app-release.json` to the `updates` branch, which in-app self-update reads
 8. A failed scheduled build records the upstream version in `updates/failed.txt`, so it is not retried until upstream bumps again
 
-If upstream refactors code the script anchors on, step 3 fails with a line like `[!] cannot locate <name>` or `[!] <file>: no matching anchor for: <edit>`, and nothing is built. Update the matching anchor in `patch.py`.
+If upstream refactors code the script anchors on, step 3 fails with a line like `[!] cannot locate <name>` or `[!] <file>: no matching anchor for: <edit>`, and nothing is built. Update the matching anchor in `patches/`.
 
 
 ### Sync upstream

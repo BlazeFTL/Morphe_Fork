@@ -84,7 +84,7 @@ jobs:
       - name: Apply patches
         env:
           FORK_REPO: ${{ github.repository }}
-        run: python3 patcher/patch.py source
+        run: python3 patcher/patches/patch.py source
 
       - name: Setup Java
         uses: actions/setup-java@v5
