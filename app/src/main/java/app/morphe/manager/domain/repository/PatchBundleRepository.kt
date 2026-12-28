@@ -91,7 +91,6 @@ class PatchBundleRepository(
     private val store = Store<BundleState>(scope, BundleState.Loading)
 
     val bundleState: StateFlow<BundleState> = store.state
-        .stateIn(scope, SharingStarted.Eagerly, BundleState.Loading)
 
     // Hot so collectors see the loaded sources on their first frame instead of an empty list
     val sources = store.state
@@ -1153,12 +1152,14 @@ class PatchBundleRepository(
     /**
      * Updates [sources] from their endpoints. With [force] the latest release is downloaded even
      * when its version matches the installed one, which repairs a bundle that failed to load.
+     *
+     * For what the user asks of a source itself, so it downloads whatever the auto updates setting
+     * and the network allow.
      */
     suspend fun update(
         vararg sources: RemotePatchBundle,
         force: Boolean = false,
         showMessage: Boolean = false,
-        allowUnsafeNetwork: Boolean = false,
     ) {
         val uids = sources.map { it.uid }.toSet()
         queueUpdate(
@@ -1166,7 +1167,7 @@ class PatchBundleRepository(
                 target = BundleUpdateTarget(uids = uids),
                 force = force,
                 showMessage = showMessage,
-                allowUnsafeNetwork = allowUnsafeNetwork,
+                allowUnsafeNetwork = true
             )
         )
     }

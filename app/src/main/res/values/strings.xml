@@ -224,6 +224,7 @@
     <string name="sources_management_metadata_unavailable_hint">The latest release could not be checked. Patching with the installed bundle still works, and the next update check tries again</string>
     <string name="sources_management_metadata_unavailable_hint_missing">The patch bundle could not be downloaded. The source URL may be incorrect or the file does not exist</string>
     <string name="sources_management_metadata_unavailable_hint_missing_editable">The patch bundle could not be downloaded. The source URL may be incorrect or the file does not exist. Tap to change it</string>
+    <string name="sources_management_awaits_download_hint">The patch bundle has not been downloaded yet. Tap to download it</string>
     <string name="sources_management_outdated_manager_badge">Update Morphe</string>
     <string name="sources_management_outdated_manager_hint">This source is built for patcher %1$s, but Morphe %2$s includes patcher %3$s. Update Morphe to use it</string>
     <string name="sources_management_held_back_badge">Crashed</string>
@@ -401,6 +402,8 @@ Choose where to take its APK from"</string>
     <string name="expert_mode_new_patches">New</string>
     <string name="expert_mode_options_customized">Customized</string>
     <string name="expert_mode_patch_required_by_installer">Required for the selected install target</string>
+    <!-- %s is one or more patch names. Shown on a patch that is not selected -->
+    <string name="expert_mode_patch_required_by_patches">Applied anyway, required by %s</string>
     <string name="expert_mode_patch_unavailable_for_installer">Not available for the selected install target</string>
     <string name="expert_mode_patch_unavailable_for_architecture">Needs an APK built for %s</string>
     <string name="expert_mode_multiple_sources_warning_title">Multiple patch sources selected</string>
@@ -588,6 +591,7 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="home_app_info_uninstall_title">Uninstall this app?</string>
     <string name="home_app_info_uninstall_removes_data">The app and its data are removed from this device</string>
     <string name="batch_uninstall_confirm_body">The selected apps will be permanently removed from your device</string>
+    <string name="batch_delete_confirm_body">Apps still on this device are uninstalled along with their data. Saved patched and original APKs are deleted too</string>
     <string name="home_app_info_remove_app_warning">This will permanently delete:</string>
     <string name="home_app_info_delete_item_database">Database entry</string>
     <string name="home_app_info_delete_item_patched_apk">Patched APK file</string>
