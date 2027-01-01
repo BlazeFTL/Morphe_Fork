@@ -26,27 +26,19 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config merge.ours.driver true
-          echo "README.md merge=ours" >> .git/info/attributes
           git remote add upstream https://github.com/MorpheApp/morphe-manager.git
           git fetch --no-tags upstream dev
           if git merge-base --is-ancestor upstream/dev HEAD; then
             echo "Already up to date"
             exit 0
           fi
-          BEFORE=$(git rev-parse HEAD)
-          git merge --no-edit upstream/dev || {
-            CONFLICTS=$(git diff --name-only --diff-filter=U)
-            if [ "$CONFLICTS" = "README.md" ]; then
-              git checkout --ours README.md
-              git add README.md
-              git commit --no-edit
-            else
-              git merge --abort
-              echo "::error::Unresolved conflicts: $CONFLICTS"
-              exit 1
-            fi
-          }
-          git checkout "$BEFORE" -- README.md
-          git diff --cached --quiet || git commit -m "chore: Keep fork README"
+          git merge --no-ff --no-commit upstream/dev || true
+          git rm -rfq --ignore-unmatch .github/workflows
+          git checkout HEAD -- .github/workflows README.md
+          CONFLICTS=$(git diff --name-only --diff-filter=U | xargs)
+          if [ -n "$CONFLICTS" ]; then
+            echo "::error::Unresolved conflicts: $CONFLICTS"
+            exit 1
+          fi
+          git commit --no-edit
           git push origin HEAD:dev
