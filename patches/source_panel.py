@@ -13,6 +13,7 @@ FULLSCREEN_PANEL = r'''package @@PKG@@
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,8 +29,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+private val FullScreenBackSlide = 96.dp
 
 /**
  * A [DockedPanel] that takes the whole screen: it slides up over the page, header and bars
@@ -50,7 +55,12 @@ fun FullScreenPanel(
     LaunchedEffect(visible) {
         if (visible) backProgress.snapTo(0f)
     }
-    PredictiveBackSlideHandler(backProgress, enabled = visible, onBack = onBack)
+    BackGestureHandler(
+        enabled = visible,
+        onDrag = { backProgress.snapTo(it) },
+        onCancel = { backProgress.animateTo(0f) },
+        onBack = onBack
+    )
 
     AnimatedVisibility(
         visible = visible,
@@ -63,7 +73,9 @@ fun FullScreenPanel(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .predictiveBackSlide(backProgress),
+                .graphicsLayer {
+                    translationY = FastOutSlowInEasing.transform(backProgress.value) * FullScreenBackSlide.toPx()
+                },
             color = background,
             contentColor = contentColorFor(background)
         ) {
@@ -134,7 +146,7 @@ def _wrap_form_block(src):
             continue
         bo = rp + t.end()
         bc = match_close(m, bo)
-        if bc > 0 and "AppDialogButtonRow" in m[bo:bc]:
+        if bc > 0 and "ButtonRow(" in m[bo:bc]:
             ends.append(bc)
     if len(ends) != 1:
         return None
@@ -173,8 +185,8 @@ def add_panel_full(src):
                       "Arrangement.spacedBy(Defaults.SpaceMedium)"))
     steps += [
         # The title moves into the form, leaving only the icons up top
-        (r"\bPanelHeader\(\s*title\s*=\s*\{\s*PanelTitle\(\s*text\s*=\s*stringResource\(R\.string\.sources_dialog_add_source\)\s*\)\s*\}\s*\)",
-         "PanelHeader(title = {})"),
+        (r"\btitle\s*=\s*\{\s*PanelTitle\(\s*text\s*=\s*stringResource\(R\.string\.sources_dialog_add_source\)\s*\)\s*\}",
+         "title = {}"),
         (r"^([ \t]*)PendingSources\(",
          "\\1FullScreenPanelTitle(text = stringResource(R.string.sources_dialog_add_source))\n\\1PendingSources("),
     ]

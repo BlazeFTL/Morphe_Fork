@@ -104,12 +104,6 @@ PATCH_INTERVAL_STRINGS = [
 ]
 
 
-SELECTION_STRINGS = [
-    ("expert_mode_enable_all", '<string name="expert_mode_enable_all">Enable all</string>'),
-    ("expert_mode_disable_all", '<string name="expert_mode_disable_all">Disable all</string>'),
-]
-
-
 PIN_STRINGS = [
     ("sources_management_pin", '<string name="sources_management_pin">Pin to top</string>'),
     ("sources_management_unpin", '<string name="sources_management_unpin">Unpin</string>'),
@@ -117,4 +111,4 @@ PIN_STRINGS = [
 ]
 
 
-OUR_STRINGS = [n for n, _ in FAVORITE_STRINGS + SIGNING_STRINGS + APK_BUTTON_STRINGS + PATCH_INTERVAL_STRINGS + SELECTION_STRINGS + PIN_STRINGS]
+OUR_STRINGS = [n for n, _ in FAVORITE_STRINGS + SIGNING_STRINGS + APK_BUTTON_STRINGS + PATCH_INTERVAL_STRINGS + PIN_STRINGS]

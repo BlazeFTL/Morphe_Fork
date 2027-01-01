@@ -6,7 +6,7 @@ from core import (
 )
 from strings import (
     APK_BUTTON_STRINGS, FAVORITE_STRINGS, ICON, ICONS_MATERIAL, ICONS_SYMBOLS, OUR_STRINGS,
-    PATCH_INTERVAL_STRINGS, PIN_STRINGS, SELECTION_STRINGS, SIGNING_STRINGS, icon_imports, strings_edit,
+    PATCH_INTERVAL_STRINGS, PIN_STRINGS, SIGNING_STRINGS, icon_imports, strings_edit,
 )
 from identity import (
     GMS_RX, app_id_edit, app_name_edit, gservices_edit, no_gms_edit, prerelease_filter_edit,
@@ -83,6 +83,10 @@ def build_plan(ws):
     comps = locate("SurfaceCard", r"\bfun\s+SurfaceCard\s*\(", P + "ui/screen/shared/SettingComponents.kt")
     dialogs = locate("PatchCard call sites", r"(?<![\w.])PatchCard\s*\(", P + "ui/screen/home/ExpertModeDialog.kt",
                      multi=True, exclude=(card,) if card else ())
+    choice = locate("PatchChoiceScreen", r"\bfun\s+PatchChoiceScreen\s*\(", P + "ui/screen/home/PatchChoiceScreen.kt")
+    editor = locate("PatchSelectionEditor", r"\bclass\s+PatchSelectionEditor\b", P + "ui/viewmodel/PatchSelectionEditor.kt")
+    bundleinfo = locate("PatchBundleInfo", r"\bclass\s+PatchBundleInfo\b", P + "patcher/patch/PatchBundleInfo.kt")
+    lockstate = locate("PatchLockState", r"\b(?:class|interface)\s+PatchLockState\b", P + "patcher/patch/PatchLockState.kt")
     stripper = ws.find(r"\bobject\s+NativeLibs\b", P + "patcher/util/NativeLibs.kt")
     if not stripper:
         stripper = ws.find(r"\bobject\s+NativeLibStripper\b", P + "patcher/util/NativeLibStripper.kt")
@@ -199,6 +203,12 @@ def build_plan(ws):
         "SHARED_PKG": package_of(ws.get(pill)),
         "TOUR_PKG": package_of(ws.get(tour_state[0])),
     }
+    fmt.update({
+        "SELUTILS_PKG": package_of(ws.get(selext)),
+        "EDITOR_PKG": package_of(ws.get(editor)),
+        "BUNDLEINFO_PKG": package_of(ws.get(bundleinfo)),
+        "LOCKSTATE_PKG": package_of(ws.get(lockstate)),
+    })
     fmt.update({"ICON_" + k: v for k, v in ICON.items()})
 
     def render(tpl, pkg):
@@ -213,7 +223,6 @@ def build_plan(ws):
         ("skip signing strings", strings_edit(SIGNING_STRINGS, "settings_advanced_strip_unused_libs_description")),
         ("app name", app_name_edit),
         ("select APK button string", strings_edit(APK_BUTTON_STRINGS, "home_other_apps_action")),
-        ("selection bar strings", strings_edit(SELECTION_STRINGS, "expert_mode_search")),
         ("patch update interval strings", strings_edit(PATCH_INTERVAL_STRINGS, "settings_advanced_update_interval")),
         ("pin strings", strings_edit(PIN_STRINGS, "sources_management_source_disabled")),
     ]))
@@ -313,11 +322,8 @@ def build_plan(ws):
     ]))
     for d in dialogs:
         plan.append((str(d.relative_to(ws.root)), d, [("favorites wiring", make_dialog_edit(helper_pkg))]))
-    expert_dlg = ws.find(r"\bclass\s+ExpertSelectionPanel\b", P + "ui/screen/home/ExpertModeDialog.kt")
     if symbols:
-        if len(expert_dlg) != 1:
-            return None, ["cannot locate ExpertSelectionPanel (ExpertModeDialog.kt)"]
-        plan.append((str(expert_dlg[0].relative_to(ws.root)), expert_dlg[0], [
+        plan.append((str(choice.relative_to(ws.root)), choice, [
             ("expert selection bar under the source tabs", expert_bar_all),
         ]))
 

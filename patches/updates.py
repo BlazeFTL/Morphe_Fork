@@ -156,12 +156,12 @@ internal fun PatchUpdateIntervalSetting(prefs: PreferencesManager) {
         subtitle = intervalLabel(hours)
     )
 
-    DialogHost(visible = showDialog) {
+    if (showDialog) {
         AppDialog(
             onDismissRequest = { showDialog = false },
             title = stringResource(R.string.settings_patch_update_interval),
             description = stringResource(R.string.settings_patch_update_interval_description),
-            dismissOnClickOutside = true
+            dismissOnTapBeside = true
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall)) {
                 PatchUpdateThrottle.OPTIONS_HOURS.forEach { option ->

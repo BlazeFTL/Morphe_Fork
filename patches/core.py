@@ -258,6 +258,10 @@ def add_last_param(src, m, f, text, marker):
     if re.search(marker, m[f.lp:f.rp]):
         return src
     region = m[f.lp + 1:f.rp]
+    if "\n" not in region:
+        head = src[:f.rp].rstrip()
+        sep = "" if head.endswith("(") else " " if head.endswith(",") else ", "
+        return head + sep + " ".join(text.split("\n")).rstrip(",") + src[f.rp:]
     end = len(region.rstrip())
     ls = region.rfind("\n", 0, end) + 1
     if ls == 0 and "\n" not in region[:end]:
