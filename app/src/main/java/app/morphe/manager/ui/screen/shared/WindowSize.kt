@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -62,7 +64,24 @@ data class WindowSize(
     val heightSizeClass: WindowHeightSizeClass
 )
 
-/** The window's size in dp. */
+/**
+ * The part of the window a screen is drawn in while it shares it with another.
+ *
+ * @param openedBeside Key of the screen opened from this one into the pane beside it, if any.
+ * @param startFocus Takes a remote to the screen in the pane before this one, if any.
+ * @param endFocus Takes a remote to the screen in the pane after this one, if any.
+ */
+data class WindowPane(
+    val width: Dp,
+    val openedBeside: Any? = null,
+    val startFocus: FocusRequester? = null,
+    val endFocus: FocusRequester? = null
+)
+
+/** The [WindowPane] this is drawn in, null on a screen that has the window to itself. */
+val LocalWindowPane = compositionLocalOf<WindowPane?> { null }
+
+/** The window's size in dp, as wide as the [WindowPane] of it this is drawn in. */
 @SuppressLint("ConfigurationScreenWidthHeight")
 @Composable
 fun windowSizeDp(): DpSize {
@@ -72,11 +91,12 @@ fun windowSizeDp(): DpSize {
     // keeps the size from before a rotation where the window is resized only afterward
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
+    val pane = LocalWindowPane.current
     val pixelsPerDp = Resources.getSystem().displayMetrics.density
 
     return with(density) {
         DpSize(
-            (configuration.screenWidthDp * pixelsPerDp).toDp(),
+            pane?.width ?: (configuration.screenWidthDp * pixelsPerDp).toDp(),
             (configuration.screenHeightDp * pixelsPerDp).toDp()
         )
     }
@@ -123,7 +143,7 @@ fun Modifier.contentColumn(maxWidth: Dp = Defaults.ContentMaxWidth): Modifier =
 fun centeredGutter(width: Dp, gutter: Dp): Dp =
     maxOf(gutter, (width - Defaults.ContentMaxWidth) / 2 + gutter)
 
-/** Whether the window is wide enough for a dialog to set its panes side by side, see [ListDialog]. */
+/** Whether the window is wide enough for a page to set two panes side by side, see [PageScaffold]. */
 @Composable
 fun hasRoomForPanes(): Boolean = rememberWindowSize().widthSizeClass == WindowWidthSizeClass.Expanded
 

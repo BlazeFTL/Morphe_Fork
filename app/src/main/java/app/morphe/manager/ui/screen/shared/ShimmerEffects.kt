@@ -13,6 +13,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,10 +24,34 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
+
+/** How long what marks a load holds back, longer than a load read from disk. */
+private val LOADING_MARK_DELAY = 300.milliseconds
+
+/** Whether a load has gone on long enough to be marked, so one that finishes at once flashes nothing. */
+@Composable
+fun rememberLoadLasts(): Boolean = produceState(initialValue = false) {
+    delay(LOADING_MARK_DELAY)
+    value = true
+}.value
+
+/** Shows a placeholder only once its load lasts, see [rememberLoadLasts], keeping its room until then. */
+@Composable
+fun Modifier.shownOnceLoadLasts(): Modifier {
+    val alpha by animateFloatAsState(
+        targetValue = if (rememberLoadLasts()) 1f else 0f,
+        animationSpec = Animations.defaultTween(),
+        label = "placeholder_alpha"
+    )
+    return graphicsLayer { this.alpha = alpha }
+}
 
 // progress in [0, 1]: 0 = band fully off top-left, 1 = band fully off bottom-right
 internal fun DrawScope.drawDiagonalShimmer(progress: Float, color: Color) {
@@ -51,19 +77,15 @@ internal fun DrawScope.drawDiagonalShimmer(progress: Float, color: Color) {
 fun ShimmerBox(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(Defaults.CornerSmall),
-    baseColor: Color = Color.Unspecified,
-    shimmerColor: Color = Color.Unspecified,
-    baseAlpha: Float = 0.2f
+    baseColor: Color = Color.Unspecified
 ) {
     val onSurface = MaterialTheme.colorScheme.onSurface
     val surface = MaterialTheme.colorScheme.surface
     val resolvedBaseColor = if (baseColor == Color.Unspecified) onSurface else baseColor
     // The shimmer band must be lighter than the base. In dark theme onSurface is light so it works
     // directly; in light theme surface is lighter, so use it instead to produce a bright glint
-    val resolvedShimmerColor = if (shimmerColor == Color.Unspecified) {
-        if (surface.luminance() > onSurface.luminance()) surface.copy(alpha = 0.7f)
-        else onSurface.copy(alpha = 0.35f)
-    } else shimmerColor
+    val shimmerColor = if (surface.luminance() > onSurface.luminance()) surface.copy(alpha = 0.7f)
+    else onSurface.copy(alpha = 0.35f)
 
     val infiniteTransition = rememberInfiniteTransition(label = "shimmer")
 
@@ -79,8 +101,8 @@ fun ShimmerBox(
         label = "shimmer_progress"
     )
     val pulseAlphaState: State<Float> = infiniteTransition.animateFloat(
-        initialValue = baseAlpha,
-        targetValue = baseAlpha + 0.1f,
+        initialValue = 0.2f,
+        targetValue = 0.3f,
         animationSpec = infiniteRepeatable(
             animation = tween(1000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -95,7 +117,7 @@ fun ShimmerBox(
                 val progress = shimmerProgressState.value % 1f
                 val alpha = pulseAlphaState.value
                 drawRect(color = resolvedBaseColor.copy(alpha = alpha))
-                drawDiagonalShimmer(progress, resolvedShimmerColor)
+                drawDiagonalShimmer(progress, shimmerColor)
             }
     )
 }
@@ -107,14 +129,13 @@ fun ShimmerBox(
 fun ShimmerText(
     modifier: Modifier = Modifier,
     widthFraction: Float = 0.6f,
-    height: Dp = 16.dp,
-    cornerRadius: Dp = Defaults.CornerExtraSmall
+    height: Dp = 16.dp
 ) {
     ShimmerBox(
         modifier = modifier
             .fillMaxWidth(widthFraction)
             .height(height),
-        shape = RoundedCornerShape(cornerRadius)
+        shape = RoundedCornerShape(Defaults.CornerExtraSmall)
     )
 }
 
@@ -123,7 +144,7 @@ fun ShimmerText(
  */
 @Composable
 fun ShimmerApkItem() {
-    SectionCard {
+    SectionCard(modifier = Modifier.shownOnceLoadLasts()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -152,7 +173,7 @@ fun ShimmerApkItem() {
 }
 
 /**
- * Placeholder for one collapsed source card, for the moment between the sheet opening and the
+ * Placeholder for one collapsed source card, for the moment between the page opening and the
  * bundle store having read the database.
  */
 @Composable
@@ -197,7 +218,7 @@ fun ShimmerBundleRow() {
 /** Placeholder of a [CompactListCard] while its list is read, with as many [descriptionLines] as its rows. */
 @Composable
 fun ShimmerCompactListCard(descriptionLines: Int = 1) {
-    CompactListCard(onClick = null) {
+    CompactListCard(onClick = null, modifier = Modifier.shownOnceLoadLasts()) {
         ShimmerBox(
             modifier = Modifier.size(CompactCardIconSize),
             shape = RoundedCornerShape(Defaults.CornerMedium)

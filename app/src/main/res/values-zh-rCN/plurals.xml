@@ -33,11 +33,15 @@
     <plurals name="sources_dialog_add_count">
         <item quantity="other">添加 %s 个来源</item>
     </plurals>
-    <plurals name="home_app_patch_sources_title">
-        <item quantity="other">适用于 %s 个应用的补丁源</item>
+    <!-- Under "Update incomplete" or "Update failed" on the card telling how an update of the sources ended -->
+    <plurals name="home_update_failed_sources">
+        <item quantity="other">%s 个来源无法更新</item>
     </plurals>
     <plurals name="home_apk_availability_hidden_sources">
         <item quantity="other">%s个来源对此应用已隐藏。在“应用”选项卡上选择该应用并打开“修补来源”以将其恢复</item>
+    </plurals>
+    <plurals name="expert_mode_other_versions_notice">
+        <item quantity="other">所选的 %s 个补丁是为其他应用版本制作的，可能会失效</item>
     </plurals>
     <plurals name="expert_mode_hidden_sources_notice">
         <item quantity="other">已隐藏 %s 个来源。点按以显示</item>
@@ -115,10 +119,10 @@
         <item quantity="other">已安装 %s 个源</item>
     </plurals>
     <plurals name="home_apps_hidden_count">
-        <item quantity="other">%s apps hidden</item>
+        <item quantity="other">%s 个应用已隐藏</item>
     </plurals>
     <plurals name="home_apps_shown_count">
-        <item quantity="other">%s apps shown</item>
+        <item quantity="other">%s 个应用已显示</item>
     </plurals>
     <plurals name="home_apps_unhide_title">
         <item quantity="other">是否取消隐藏 %s 个应用？</item>
@@ -154,8 +158,9 @@
     <plurals name="sources_apps_count_with_new">
         <item quantity="other">%1$s · %2$d 新应用</item>
     </plurals>
-    <plurals name="changelog_new_releases">
-        <item quantity="other">%s 个新版本</item>
+    <!-- Under the version of an available update. "%1$s" is the number of releases, "%2$s" the installed version. -->
+    <plurals name="changelog_new_releases_since">
+        <item quantity="other">自 %2$s 以来有 %1$s 个新版本</item>
     </plurals>
     <plurals name="app_links_count_enabled">
         <item quantity="other">%d 个链接已启用</item>

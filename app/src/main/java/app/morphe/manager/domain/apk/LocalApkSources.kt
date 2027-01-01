@@ -42,7 +42,7 @@ data class SavedApkInfo(
     val versionCode: Long? = null
 )
 
-/** Installed APK information for display in APK selection dialog. */
+/** Installed APK information for display where the APK of a run is picked. */
 data class InstalledApkInfo(
     val version: String,
     val versionCode: Long? = null,
@@ -87,6 +87,19 @@ data class InstalledAppSource(
         val None = InstalledAppSource()
     }
 }
+
+/**
+ * A patched app installed, which only takes an update from a key it is signed with.
+ *
+ * @param isTracked Whether Morphe has a record of it, lost once its data is cleared.
+ * @param certificates Fingerprints of the certificates it carries.
+ */
+data class SignedInstall(
+    val packageName: String,
+    val name: String,
+    val isTracked: Boolean,
+    val certificates: Set<String>
+)
 
 /** Whether an installed app has already been patched. */
 enum class InstalledPatchState {
@@ -276,6 +289,29 @@ class LocalApkSources(
     }
 
     /**
+     * The patched apps on the device, each with the certificates its updates have to match. One mounted
+     * over the app it patches is left out, as that app keeps its own certificate and needs no key.
+     */
+    suspend fun signedInstalls(): List<SignedInstall> = withContext(Dispatchers.IO) {
+        val records = installedAppRepository.getAll().first().associateBy { it.currentPackageName }
+        val installed = pm.getInstalledPackages().filter {
+            it.packageName != pm.application.packageName &&
+                    records[it.packageName]?.installType != InstallType.MOUNT
+        }
+        val patched = patchedInstalls(installed)
+        installed.filter { it.packageName in patched }.mapNotNull { info ->
+            val record = records[info.packageName]
+            SignedInstall(
+                packageName = info.packageName,
+                name = record?.appLabel ?: with(pm) { info.label() },
+                isTracked = record != null,
+                // One that cannot be read tells nothing about the key
+                certificates = pm.getInstalledSignatureHashes(info.packageName).ifEmpty { return@mapNotNull null }
+            )
+        }
+    }
+
+    /**
      * Whether [apk], a plain APK of [packageName], is a patched build: it carries Morphe's own
      * signature, or a package name only a patch gives an app.
      */
@@ -283,6 +319,13 @@ class LocalApkSources(
         if (installedAppRepository.get(packageName).isRenamedByPatch) return@withContext true
         val signingHashes = keystoreManager.signingCertificateHashes()
         pm.getApkFileSignatureHashes(apk).any { it in signingHashes }
+    }
+
+    /** Whether the app installed as [packageName] is itself a patched build, not one with a mount over it. */
+    suspend fun isPatchedInstall(packageName: String): Boolean = withContext(Dispatchers.IO) {
+        val installed = pm.getPackageInfo(packageName) ?: return@withContext false
+        !pm.hasSourceApkSignatureMismatch(packageName) &&
+                patchState(packageName, installed.versionName, mounted = false) == InstalledPatchState.Patched
     }
 
     /**

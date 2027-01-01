@@ -21,15 +21,17 @@ import app.morphe.manager.R
 import app.morphe.manager.domain.manager.AppCardColorMode
 import app.morphe.manager.domain.manager.AppIcon
 import app.morphe.manager.domain.manager.BackgroundType
+import app.morphe.manager.domain.manager.GlassStyle
+import app.morphe.manager.domain.manager.HomeSwipeAction
 import app.morphe.manager.domain.manager.RandomInterval
 import app.morphe.manager.domain.manager.Theme
 import app.morphe.manager.domain.manager.ThemeStyle
+import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.ui.screen.settings.appearance.*
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.theme.AppCardColorDefaults
 import app.morphe.manager.ui.theme.AppCardColorStop
 import app.morphe.manager.ui.theme.AppCardColorValues
-import app.morphe.manager.ui.theme.SeasonalEvent
 import app.morphe.manager.ui.theme.resolveThemeStyle
 import app.morphe.manager.ui.viewmodel.ThemeSettingsViewModel
 import app.morphe.manager.util.AppLocale
@@ -40,9 +42,14 @@ import org.koin.androidx.compose.koinViewModel
 
 /**
  * The appearance section of the settings: language and scale, theme, colors and the home screen.
+ *
+ * @param onOpen Opens what is picked from a list too long for the page, such as the language.
  */
 @Composable
-fun AppearanceSettings(themeViewModel: ThemeSettingsViewModel = koinViewModel()) {
+fun AppearanceSettings(
+    onOpen: (Screen) -> Unit,
+    themeViewModel: ThemeSettingsViewModel = koinViewModel()
+) {
     val scope = rememberCoroutineScope()
     val theme by themeViewModel.prefs.theme.getAsState()
     val themeStyle by themeViewModel.prefs.themeStyle.getAsState()
@@ -54,20 +61,15 @@ fun AppearanceSettings(themeViewModel: ThemeSettingsViewModel = koinViewModel())
     val showGreetingPhrases by themeViewModel.prefs.showGreetingPhrases.getAsState()
     val showRepatchNotice by themeViewModel.prefs.showRepatchNotice.getAsState()
     val showMoreAppsCard by themeViewModel.prefs.showMoreAppsCard.getAsState()
-    val showGamesButton by themeViewModel.prefs.showGamesButton.getAsState()
     val colorAccents by themeViewModel.prefs.colorAccents.getAsState()
     val outlines by themeViewModel.prefs.outlines.getAsState()
-    val blur by themeViewModel.prefs.blur.getAsState()
+    val hideButtonsOnScroll by themeViewModel.prefs.hideButtonsOnScroll.getAsState()
+    val glassStyle by themeViewModel.prefs.glassStyle.getAsState()
+    val glassBlur by themeViewModel.prefs.glassBlur.getAsState()
     val appCardColorMode by themeViewModel.prefs.appCardColorMode.getAsState()
     val customAppCardColors by themeViewModel.prefs.customAppCardColors.getAsState()
     val backgroundType by themeViewModel.prefs.backgroundType.getAsState()
-    val enableParallax by themeViewModel.prefs.enableBackgroundParallax.getAsState()
     val randomInterval by themeViewModel.prefs.randomBackgroundInterval.getAsState()
-    val matrixUnlocked by themeViewModel.prefs.matrixBackgroundUnlocked.getAsState()
-    val seasonalThemes by themeViewModel.prefs.seasonalThemes.getAsState()
-    val seasonalEvent = remember { SeasonalEvent.on() }
-    val resolvedRandomBackground =
-        if (backgroundType == BackgroundType.RANDOM) rememberRandomBackground(themeViewModel.prefs) else null
     val effectiveThemeStyle = resolveThemeStyle(themeStyle, supportsDynamicColor)
 
     val uiScale by themeViewModel.prefs.uiScale.getAsState()
@@ -78,9 +80,9 @@ fun AppearanceSettings(themeViewModel: ThemeSettingsViewModel = koinViewModel())
     val currentTranslationLanguage = translationLanguages.find { it.code == translationLanguage }
         ?: translationLanguages.first()
 
-    val showLanguageDialog = remember { mutableStateOf(false) }
-    val showTranslationLanguageDialog = remember { mutableStateOf(false) }
-    val showBackgroundDialog = remember { mutableStateOf(false) }
+    val swipeTowardStart by themeViewModel.prefs.swipeTowardStart.getAsState()
+    val swipeTowardEnd by themeViewModel.prefs.swipeTowardEnd.getAsState()
+
     val appCardColorValues = remember(customAppCardColors) {
         AppCardColorDefaults.decodeColorValues(customAppCardColors)
     }
@@ -97,8 +99,8 @@ fun AppearanceSettings(themeViewModel: ThemeSettingsViewModel = koinViewModel())
             language = currentLanguage,
             translationLanguage = currentTranslationLanguage,
             uiScale = uiScale,
-            onLanguageClick = { showLanguageDialog.value = true },
-            onTranslationLanguageClick = { showTranslationLanguageDialog.value = true },
+            onLanguageClick = { onOpen(Screen.AppLanguage) },
+            onTranslationLanguageClick = { onOpen(Screen.TranslationLanguage) },
             // The scale lives on the activity context, so it takes effect on the next attach.
             // To write has to land first, or that attach would read the previous value
             onUiScaleApply = { scale ->
@@ -108,7 +110,7 @@ fun AppearanceSettings(themeViewModel: ThemeSettingsViewModel = koinViewModel())
                 }
             },
             appIcon = themeViewModel.appIcon,
-            onAppIconApply = themeViewModel::applyAppIcon
+            onAppIconClick = { onOpen(Screen.LauncherIcon) }
         )
 
         ThemeSection(
@@ -133,68 +135,27 @@ fun AppearanceSettings(themeViewModel: ThemeSettingsViewModel = koinViewModel())
         EffectsSection(
             outlines = outlines,
             onOutlinesToggle = { themeViewModel.toggleOutlines(outlines) },
-            blur = blur,
-            onBlurToggle = { themeViewModel.toggleBlur(blur) },
+            glassStyle = glassStyle,
+            onGlassStyleSelected = themeViewModel::setGlassStyle,
+            glassBlur = glassBlur,
+            onGlassBlurPicked = themeViewModel::setGlassBlur,
+            hideButtonsOnScroll = hideButtonsOnScroll,
+            onHideButtonsOnScrollToggle = { themeViewModel.toggleHideButtonsOnScroll(hideButtonsOnScroll) },
             backgroundType = backgroundType,
             randomInterval = randomInterval,
-            onBackgroundClick = { showBackgroundDialog.value = true }
+            onBackgroundClick = { onOpen(Screen.Backgrounds) }
         )
 
-        ScreensSection(
+        HomeScreenSection(
             showGreetingPhrases = showGreetingPhrases,
             showRepatchNotice = showRepatchNotice,
             onGreetingPhrasesToggle = { themeViewModel.toggleShowGreetingPhrases(showGreetingPhrases) },
             onRepatchNoticeToggle = { themeViewModel.toggleShowRepatchNotice(showRepatchNotice) },
+            swipeTowardStart = swipeTowardStart,
+            swipeTowardEnd = swipeTowardEnd,
+            onSwipesClick = { onOpen(Screen.CardSwipes) },
             showMoreAppsCard = showMoreAppsCard,
-            onMoreAppsCardToggle = { themeViewModel.toggleShowMoreAppsCard(showMoreAppsCard) },
-            showGamesButton = showGamesButton,
-            onGamesButtonToggle = { themeViewModel.toggleShowGamesButton(showGamesButton) }
-        )
-    }
-
-    DialogHost(visible = showBackgroundDialog.value) {
-        BackgroundPickerDialog(
-            selectedBackground = backgroundType,
-            onBackgroundSelected = themeViewModel::setBackgroundType,
-            selectedInterval = randomInterval,
-            onIntervalSelected = themeViewModel::setRandomInterval,
-            onDismiss = { showBackgroundDialog.value = false },
-            resolvedRandomBackground = resolvedRandomBackground,
-            enableParallax = enableParallax,
-            onParallaxToggle = { themeViewModel.toggleBackgroundParallax(enableParallax) },
-            seasonalThemes = seasonalThemes,
-            seasonalEvent = seasonalEvent,
-            onSeasonalThemesToggle = { themeViewModel.toggleSeasonalThemes(seasonalThemes) },
-            matrixUnlocked = matrixUnlocked
-        )
-    }
-
-    // Language picker dialog
-    DialogHost(visible = showLanguageDialog.value) {
-        LanguagePickerDialog(
-            title = stringResource(R.string.settings_appearance_app_language),
-            languages = remember(context) { LanguageRepository.getSupportedLanguages(context) },
-            current = currentLanguage,
-            offersTranslating = true,
-            onLanguageSelected = { languageCode ->
-                themeViewModel.setAppLanguage(languageCode)
-                showLanguageDialog.value = false
-            },
-            onDismiss = { showLanguageDialog.value = false }
-        )
-    }
-
-    DialogHost(visible = showTranslationLanguageDialog.value) {
-        LanguagePickerDialog(
-            title = stringResource(R.string.settings_appearance_translation_language),
-            languages = translationLanguages,
-            current = currentTranslationLanguage,
-            offersTranslating = false,
-            onLanguageSelected = { languageCode ->
-                themeViewModel.setTranslationLanguage(languageCode)
-                showTranslationLanguageDialog.value = false
-            },
-            onDismiss = { showTranslationLanguageDialog.value = false }
+            onMoreAppsCardToggle = { themeViewModel.toggleShowMoreAppsCard(showMoreAppsCard) }
         )
     }
 }
@@ -212,7 +173,7 @@ private fun DisplaySection(
     onTranslationLanguageClick: () -> Unit,
     onUiScaleApply: (Float) -> Unit,
     appIcon: AppIcon,
-    onAppIconApply: (AppIcon) -> Unit
+    onAppIconClick: () -> Unit
 ) {
     SettingsSection(
         title = stringResource(R.string.settings_appearance_display),
@@ -220,7 +181,7 @@ private fun DisplaySection(
     ) {
         SettingsGroup {
             LanguageSettingsItem(
-                title = stringResource(R.string.settings_appearance_app_language_current),
+                title = stringResource(R.string.settings_appearance_app_language),
                 language = language,
                 onClick = onLanguageClick
             )
@@ -231,7 +192,7 @@ private fun DisplaySection(
             )
             UiScaleSetting(currentScale = uiScale, onApply = onUiScaleApply)
             // How the manager shows on the launcher, as the language and scale say how it reads
-            AppIconSettingsItem(currentIcon = appIcon, onApply = onAppIconApply)
+            LauncherIconSettingsItem(currentIcon = appIcon, onClick = onAppIconClick)
         }
     }
 }
@@ -349,13 +310,20 @@ private fun ThemeSection(
     }
 }
 
-/** How the surfaces are drawn: their edges, the blur under what floats, and the animated background. */
+/**
+ * How the surfaces are drawn: their edges, the glass of what floats and whether it makes way for a
+ * scrolling list, and the animated background.
+ */
 @Composable
 private fun EffectsSection(
     outlines: Boolean,
     onOutlinesToggle: () -> Unit,
-    blur: Boolean,
-    onBlurToggle: () -> Unit,
+    glassStyle: GlassStyle,
+    onGlassStyleSelected: (GlassStyle) -> Unit,
+    glassBlur: Int,
+    onGlassBlurPicked: (Int) -> Unit,
+    hideButtonsOnScroll: Boolean,
+    onHideButtonsOnScrollToggle: () -> Unit,
     backgroundType: BackgroundType,
     randomInterval: RandomInterval,
     onBackgroundClick: () -> Unit
@@ -373,16 +341,31 @@ private fun EffectsSection(
                 onToggle = onOutlinesToggle
             )
 
-            // Blurring needs Android 12, before which what floats over the content is solid anyway
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                SettingsSwitchItem(
-                    title = stringResource(R.string.settings_appearance_blur),
-                    subtitle = stringResource(R.string.settings_appearance_blur_description),
-                    icon = MaterialSymbols.Rounded.Blur_on,
-                    checked = blur,
-                    onToggle = onBlurToggle
-                )
+            val glassStyles = remember { GlassStyle.availableOn() }
+            if (glassStyles.size > 1) {
+                val texts = glassStyles.flatMap { listOf(stringResource(it.titleRes), stringResource(it.descriptionRes)) }
+                SearchableSetting(
+                    texts + stringResource(R.string.settings_appearance_glass) + stringResource(R.string.settings_appearance_blur)
+                ) {
+                    SettingsItemCard(onClick = null) {
+                        GlassStyleSelector(
+                            styles = glassStyles,
+                            selected = glassStyle.supportedOn(),
+                            onSelected = onGlassStyleSelected,
+                            blur = glassBlur,
+                            onBlurPicked = onGlassBlurPicked
+                        )
+                    }
+                }
             }
+
+            SettingsSwitchItem(
+                title = stringResource(R.string.settings_appearance_hide_buttons),
+                subtitle = stringResource(R.string.settings_appearance_hide_buttons_description),
+                icon = MaterialSymbols.Rounded.Bottom_panel_close,
+                checked = hideButtonsOnScroll,
+                onToggle = onHideButtonsOnScrollToggle
+            )
 
             BackgroundSettingsItem(
                 selectedBackground = backgroundType,
@@ -393,22 +376,21 @@ private fun EffectsSection(
     }
 }
 
-/**
- * What the home screen shows besides the apps, and the patcher screens besides the run.
- */
+/** What the home screen shows besides the apps, and what swiping their cards does. */
 @Composable
-private fun ScreensSection(
+private fun HomeScreenSection(
     showGreetingPhrases: Boolean,
     showRepatchNotice: Boolean,
     onGreetingPhrasesToggle: () -> Unit,
     onRepatchNoticeToggle: () -> Unit,
+    swipeTowardStart: HomeSwipeAction,
+    swipeTowardEnd: HomeSwipeAction,
+    onSwipesClick: () -> Unit,
     showMoreAppsCard: Boolean,
-    onMoreAppsCardToggle: () -> Unit,
-    showGamesButton: Boolean,
-    onGamesButtonToggle: () -> Unit
+    onMoreAppsCardToggle: () -> Unit
 ) {
     SettingsSection(
-        title = stringResource(R.string.settings_appearance_screens),
+        title = stringResource(R.string.settings_appearance_home_screen),
         icon = MaterialSymbols.Rounded.Dashboard
     ) {
         SettingsGroup {
@@ -426,19 +408,17 @@ private fun ScreensSection(
                 checked = showRepatchNotice,
                 onToggle = onRepatchNoticeToggle
             )
+            SwipesSettingsItem(
+                towardStart = swipeTowardStart,
+                towardEnd = swipeTowardEnd,
+                onClick = onSwipesClick
+            )
             SettingsSwitchItem(
                 title = stringResource(R.string.settings_appearance_more_apps_card),
                 subtitle = stringResource(R.string.settings_appearance_more_apps_card_description),
                 icon = MaterialSymbols.Rounded.Apps,
                 checked = showMoreAppsCard,
                 onToggle = onMoreAppsCardToggle
-            )
-            SettingsSwitchItem(
-                title = stringResource(R.string.settings_appearance_games_button),
-                subtitle = stringResource(R.string.settings_appearance_games_button_description),
-                icon = MaterialSymbols.Rounded.Sports_esports,
-                checked = showGamesButton,
-                onToggle = onGamesButtonToggle
             )
         }
     }

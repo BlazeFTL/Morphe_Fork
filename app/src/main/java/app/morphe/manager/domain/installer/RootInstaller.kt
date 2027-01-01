@@ -22,7 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.time.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,10 +58,9 @@ class RootInstaller(
         File(app.applicationInfo.nativeLibraryDir, NO_MOUNT_LIBRARY).takeIf { it.isFile }
     }
 
-    private val _mountChanges = MutableSharedFlow<String>(extraBufferCapacity = 8)
-
     /** Package names whose mount or redirect was put in place or lifted, which no package broadcast reports. */
-    val mountChanges = _mountChanges.asSharedFlow()
+    val mountChanges: SharedFlow<String>
+        field = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
     private suspend fun getShell() = with(CompletableDeferred<Shell>()) {
         Shell.getShell(::complete)
@@ -138,7 +137,7 @@ class RootInstaller(
      * The NoMount CLI, when its driver is loaded and speaks the protocol of the UID scoped rules.
      * Rechecked now and then, as the module can be installed or removed while Morphe runs.
      */
-    private suspend fun noMountBin(): String? {
+    internal suspend fun noMountBin(): String? {
         if (Shell.isAppGrantedRoot() != true) return null
         if (isMagisk()) {
             cachedNoMountReason = "NoMount does not run on Magisk"
@@ -259,7 +258,7 @@ class RootInstaller(
                 )
             }
 
-            _mountChanges.emit(packageName)
+            mountChanges.emit(packageName)
         }
     }
 
@@ -285,7 +284,7 @@ class RootInstaller(
                         "am force-stop ${packageName.shellQuote()}"
             ).assertSuccess("Failed to unmount APK")
             if (recompile) execute(recompileCommand(packageName))
-            _mountChanges.emit(packageName)
+            mountChanges.emit(packageName)
         }
     }
 
@@ -574,8 +573,9 @@ class RootInstaller(
      */
     private fun frameworkWatcherCommand(packageName: String, action: String): String {
         val script = "$MODULES_PATH/${moduleId(packageName)}/service.sh".shellQuote()
+        // KernelSU and APatch leave the root shell in zygote's process group, which init kills on a restart
         return "if grep -q watch_framework_restarts $script; then " +
-                "(nsenter -t 1 -m -- sh $script $action </dev/null >/dev/null 2>&1 &); fi"
+                "(setsid nsenter -t 1 -m -- sh $script $action </dev/null >/dev/null 2>&1 &); fi"
     }
 
     /**

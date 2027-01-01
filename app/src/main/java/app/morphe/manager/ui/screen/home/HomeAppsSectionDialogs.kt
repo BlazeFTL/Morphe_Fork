@@ -13,7 +13,6 @@ import app.morphe.manager.ui.screen.shared.CategoryDialogs
 import app.morphe.manager.ui.screen.shared.CommunityPatchesNoticeDialog
 import app.morphe.manager.ui.screen.shared.ConfirmDialog
 import app.morphe.manager.ui.screen.shared.ConfirmItem
-import app.morphe.manager.ui.screen.shared.DialogHost
 import app.morphe.manager.util.withVersionPrefix
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.Android
@@ -29,19 +28,7 @@ internal fun HomeAppsSectionDialogs(
     appActions: HomeAppActions,
     searchQuery: String,
 ) {
-    DialogHost(visible = state.showHiddenAppsDialog) {
-        HiddenAppsDialog(
-            hiddenAppItems = apps.hidden,
-            onUnhide = appActions.onUnhideApp,
-            onUnhideMultiple = { packages ->
-                packages.forEach { appActions.onUnhideApp(it) }
-            },
-            onShowPatches = appActions.onShowPatches,
-            onDismiss = { state.showHiddenAppsDialog = false }
-        )
-    }
-
-    DialogHost(visible = state.showCommunityNotice) {
+    if (state.showCommunityNotice) {
         // The search that found nothing goes along, as it does once the notice is agreed to
         CommunityPatchesNoticeDialog(onDismiss = { state.showCommunityNotice = false }, search = searchQuery)
     }
@@ -50,25 +37,25 @@ internal fun HomeAppsSectionDialogs(
         state = state.categoryDialogs,
         actions = appActions.categories,
         categories = apps.categoryState.categories,
+        counted = R.plurals.home_category_app_count,
         nameDescription = R.string.home_category_name_description,
         deleteMessage = R.string.home_category_delete_moves_apps,
         selection = { state.selectedPackages.keys.toSet() },
         onSelectionMoved = state::exitMultiSelect
     )
 
-    DialogHost(visible = state.showPatchSourcesDialog) {
-        AppPatchSourcesDialog(
-            packages = state.selectedPackages.keys.toSet(),
-            // Every tap inside has already been applied, so closing is the end of the task rather
-            // than a step back into picking apps for it
-            onDismiss = {
-                state.showPatchSourcesDialog = false
-                state.exitMultiSelect()
+    state.pendingHideItem?.let { item ->
+        HideAppDialog(
+            item = item,
+            onDismiss = { state.pendingHideItem = null },
+            onHide = {
+                appActions.onHideApp(item.id)
+                state.pendingHideItem = null
             }
         )
     }
 
-    DialogHost(target = state.pendingDeleteItems) { pendingItems ->
+    state.pendingDeleteItems?.let { pendingItems ->
         ConfirmDialog(
             title = pluralStringResource(
                 R.plurals.batch_delete_confirm_title,

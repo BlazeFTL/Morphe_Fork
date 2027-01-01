@@ -5,12 +5,11 @@
 
 package app.morphe.manager.ui.screen.settings.advanced
 
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import app.morphe.manager.R
 import app.morphe.manager.domain.manager.AutoUpdates
+import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.viewmodel.SettingsViewModel
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -23,7 +22,8 @@ import com.composables.icons.materialsymbols.rounded.*
 @Composable
 fun UpdatesItems(
     settingsViewModel: SettingsViewModel,
-    onManagerPrereleasesToggle: () -> Unit
+    onManagerPrereleasesToggle: () -> Unit,
+    onOpen: (Screen) -> Unit
 ) {
     val prefs = settingsViewModel.prefs
     val useManagerPrereleases by prefs.useManagerPrereleases.getAsState()
@@ -36,7 +36,7 @@ fun UpdatesItems(
         settingsViewModel.toggleManagerPrereleases(onCheckUpdate = onManagerPrereleasesToggle)
     }
 
-    DialogHost(visible = showPrereleaseWarning.value) {
+    if (showPrereleaseWarning.value) {
         ConfirmDialog(
             title = stringResource(R.string.settings_advanced_updates_prerelease_warning_title),
             message = stringResource(R.string.settings_advanced_updates_prerelease_warning_message),
@@ -66,7 +66,7 @@ fun UpdatesItems(
         subtitle = stringResource(R.string.settings_advanced_updates_manager_prereleases_description)
     )
 
-    DialogHost(visible = showAutoUpdates.value) {
+    if (showAutoUpdates.value) {
         AutoUpdatesDialog(
             selected = autoUpdates,
             onSelect = settingsViewModel::setAutoUpdates,
@@ -82,13 +82,13 @@ fun UpdatesItems(
     )
 
     if (useExpertMode) {
-        AccessTokensSettingsItem(settingsViewModel)
+        AccessTokensSettingsItem(settingsViewModel, onClick = { onOpen(Screen.AccessTokens) })
     }
 }
 
 /** Picks how far the manager and its sources update on their own, see [AutoUpdates]. */
 @Composable
-private fun DialogHostScope.AutoUpdatesDialog(
+private fun AutoUpdatesDialog(
     selected: AutoUpdates,
     onSelect: (AutoUpdates) -> Unit,
     onDismiss: () -> Unit
@@ -98,11 +98,7 @@ private fun DialogHostScope.AutoUpdatesDialog(
         title = stringResource(R.string.settings_auto_updates),
         description = stringResource(R.string.settings_auto_updates_description),
         footer = {
-            AppDialogOutlinedButton(
-                text = stringResource(android.R.string.cancel),
-                onClick = onDismiss,
-                modifier = Modifier.fillMaxWidth()
-            )
+            DismissFooter(onDismiss = onDismiss, text = stringResource(android.R.string.cancel))
         }
     ) {
         ModeChoice(

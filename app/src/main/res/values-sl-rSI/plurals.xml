@@ -60,17 +60,24 @@
         <item quantity="few">Dodaj %s vire</item>
         <item quantity="other">Dodaj %s virov</item>
     </plurals>
-    <plurals name="home_app_patch_sources_title">
-        <item quantity="one">Viri popravkov za %s aplikacijo</item>
-        <item quantity="two">Viri popravkov za %s aplikaciji</item>
-        <item quantity="few">Viri popravkov za %s aplikacije</item>
-        <item quantity="other">Viri popravkov za %s aplikacij</item>
+    <!-- Under "Update incomplete" or "Update failed" on the card telling how an update of the sources ended -->
+    <plurals name="home_update_failed_sources">
+        <item quantity="one">Vir %s ni bilo mogoče posodobiti</item>
+        <item quantity="two">%s virov ni bilo mogoče posodobiti</item>
+        <item quantity="few">%s virov ni bilo mogoče posodobiti</item>
+        <item quantity="other">%s virov ni bilo mogoče posodobiti</item>
     </plurals>
     <plurals name="home_apk_availability_hidden_sources">
         <item quantity="one">%s vir je skrit za to aplikacijo. Izberite aplikacijo na zavihku Aplikacije in odprite Viri popravkov, da ga ponovno prikažete</item>
         <item quantity="two">%s vira sta skrita za to aplikacijo. Izberite aplikacijo na zavihku Aplikacije in odprite Viri popravkov, da ju ponovno prikažete</item>
         <item quantity="few">%s viri so skriti za to aplikacijo. Izberite aplikacijo na zavihku Aplikacije in odprite Viri popravkov, da jih ponovno prikažete</item>
         <item quantity="other">%s virov je skritih za to aplikacijo. Izberite aplikacijo na zavihku Aplikacije in odprite Viri popravkov, da jih ponovno prikažete</item>
+    </plurals>
+    <plurals name="expert_mode_other_versions_notice">
+        <item quantity="one">%s izbrani popravek je namenjen drugim različicam aplikacije in morda ne bo deloval</item>
+        <item quantity="two">%s izbrana popravka sta namenjena drugim različicam aplikacije in morda ne bosta delovala</item>
+        <item quantity="few">%s izbrani popravki so namenjeni drugim različicam aplikacije in morda ne bodo delovali</item>
+        <item quantity="other">%s izbranih popravkov je namenjenih drugim različicam aplikacije in morda ne bo delovalo</item>
     </plurals>
     <plurals name="expert_mode_hidden_sources_notice">
         <item quantity="one">%s vir je skrit. Tapnite za prikaz</item>
@@ -140,14 +147,14 @@
     </plurals>
     <plurals name="batch_delete_summary">
         <item quantity="one">Izbrisana %s aplikacija</item>
-        <item quantity="two">Izbrisanih %s aplikacij</item>
-        <item quantity="few">Izbrisanih %s aplikacij</item>
+        <item quantity="two">Izbrisani %s aplikaciji</item>
+        <item quantity="few">Izbrisane %s aplikacije</item>
         <item quantity="other">Izbrisanih %s aplikacij</item>
     </plurals>
     <plurals name="batch_delete_confirm_title">
         <item quantity="one">Izbrisati %s aplikacijo?</item>
-        <item quantity="two">Izbrisati %s aplikacij?</item>
-        <item quantity="few">Izbrisati %s aplikacij?</item>
+        <item quantity="two">Izbrisati %s aplikaciji?</item>
+        <item quantity="few">Izbrisati %s aplikacije?</item>
         <item quantity="other">Izbrisati %s aplikacij?</item>
     </plurals>
     <plurals name="batch_patch_ready_count">
@@ -220,7 +227,7 @@
         <item quantity="other">%s viri so nameščeni</item>
     </plurals>
     <plurals name="home_apps_hidden_count">
-        <item quantity="one">Skritih je %s aplikacija</item>
+        <item quantity="one">Skrita je %s aplikacija</item>
         <item quantity="two">Skriti sta %s aplikaciji</item>
         <item quantity="few">Skrite so %s aplikacije</item>
         <item quantity="other">Skritih je %s aplikacij</item>
@@ -298,11 +305,12 @@
         <item quantity="few">%1$s · %2$d novi</item>
         <item quantity="other">%1$s · %2$d novih</item>
     </plurals>
-    <plurals name="changelog_new_releases">
-        <item quantity="one">%s nova izdaja</item>
-        <item quantity="two">%s novi izdaji</item>
-        <item quantity="few">%s nove izdaje</item>
-        <item quantity="other">%s novih izdaj</item>
+    <!-- Under the version of an available update. "%1$s" is the number of releases, "%2$s" the installed version. -->
+    <plurals name="changelog_new_releases_since">
+        <item quantity="one">%1$s nova izdaja od %2$s</item>
+        <item quantity="two">%1$s novi izdaji od %2$s</item>
+        <item quantity="few">%1$s nove izdaje od %2$s</item>
+        <item quantity="other">%1$s novih izdaj od %2$s</item>
     </plurals>
     <plurals name="app_links_count_enabled">
         <item quantity="one">%d omogočena povezava</item>

@@ -33,11 +33,15 @@
     <plurals name="sources_dialog_add_count">
         <item quantity="other">%s 件のソースを追加</item>
     </plurals>
-    <plurals name="home_app_patch_sources_title">
-        <item quantity="other">%s 個のアプリのパッチソース</item>
+    <!-- Under "Update incomplete" or "Update failed" on the card telling how an update of the sources ended -->
+    <plurals name="home_update_failed_sources">
+        <item quantity="other">%s 個のソースを更新できませんでした</item>
     </plurals>
     <plurals name="home_apk_availability_hidden_sources">
         <item quantity="other">このアプリでは %s 個のソースが非表示になっています。再表示するには、「アプリ」タブで対象のアプリを選び、「パッチソース」を開いてください</item>
+    </plurals>
+    <plurals name="expert_mode_other_versions_notice">
+        <item quantity="other">選択された%s個のパッチは他のアプリバージョン向けに作成されており、適用に失敗する可能性があります</item>
     </plurals>
     <plurals name="expert_mode_hidden_sources_notice">
         <item quantity="other">%s 件のソースは非表示になっています。タップして表示してください</item>
@@ -154,8 +158,9 @@
     <plurals name="sources_apps_count_with_new">
         <item quantity="other">%1$s · %2$d 新規</item>
     </plurals>
-    <plurals name="changelog_new_releases">
-        <item quantity="other">%s 件の新規リリース</item>
+    <!-- Under the version of an available update. "%1$s" is the number of releases, "%2$s" the installed version. -->
+    <plurals name="changelog_new_releases_since">
+        <item quantity="other">%2$s 以降に %1$s 件の新規リリースがあります</item>
     </plurals>
     <plurals name="app_links_count_enabled">
         <item quantity="other">%d 件のアプリリンクが有効</item>

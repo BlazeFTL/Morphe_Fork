@@ -43,7 +43,6 @@ import app.morphe.manager.patcher.progress.PatchProgressSource
 import app.morphe.manager.patcher.progress.PatchRunLog.RUNTIME_ART
 import app.morphe.manager.patcher.progress.PatchRunLog.RUNTIME_JVM
 import app.morphe.manager.ui.screen.shared.*
-import app.morphe.manager.ui.screen.shared.Animations
 import app.morphe.manager.ui.theme.MorpheBrandTeal
 import app.morphe.manager.ui.theme.ThemeTraitsDefaults
 import app.morphe.manager.util.formatCount
@@ -153,7 +152,7 @@ fun ExpertPatchingInProgress(
     ) {
         // Content area
         if (landscape) {
-            // Landscape: header + action bar left, log right, together as wide as a dialog's two panes
+            // Landscape: header + action bar left, log right, together as wide as a page's two panes
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -243,6 +242,7 @@ private fun ExpertProgressHeader(
 ) {
     val run = patchProgress.state.collectAsRunState()
     val currentStep by remember(run) { derivedStateOf { run.value.runningStep } }
+    val finished by remember(run) { derivedStateOf { run.value.finished } }
     // Only which task runs, so its count moving on leaves the step name alone
     val runningTask by remember(run) {
         derivedStateOf { run.value.run { runningTask?.task?.takeIf { runningStep != null } } }
@@ -270,14 +270,14 @@ private fun ExpertProgressHeader(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall),
+                    horizontalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CrossfadeText(
                         text = stepLabel
                             ?: runningTask?.let { stringResource(it.labelRes) }
                             ?: currentStep?.name
-                            ?: stringResource(R.string.patcher_success_title),
+                            ?: stringResource(R.string.patcher_success_title).takeIf { finished },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = LocalAccent.current ?: MaterialTheme.colorScheme.primary,
@@ -752,8 +752,7 @@ private fun BannerFieldCell(
     modifier: Modifier = Modifier,
     label: String,
     value: String,
-    valueColor: Color? = null,
-    maxLines: Int = 1
+    valueColor: Color? = null
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
@@ -770,7 +769,7 @@ private fun BannerFieldCell(
             fontWeight = FontWeight.Medium,
             color = valueColor ?: MaterialTheme.colorScheme.onSurface,
             fontSize = 11.sp,
-            maxLines = maxLines,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }
