@@ -6,6 +6,7 @@
 package app.morphe.manager.service
 
 import app.morphe.manager.notification.OngoingContent
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -111,6 +112,19 @@ class ForegroundWorkTest {
         work.hold(content("install"))
 
         assertEquals(listOf("show install"), events)
+    }
+
+    @Test
+    fun `work waiting for the user lets the foreground go until it goes on`() = runBlocking {
+        val install = work.hold(content("install"))
+        events.clear()
+
+        install.letGoDuring {
+            assertEquals(listOf("release"), events)
+            assertFalse(work.underWay.value)
+        }
+
+        assertEquals(listOf("release", "show install"), events)
     }
 
     @Test

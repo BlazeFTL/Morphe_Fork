@@ -49,6 +49,7 @@ import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.patcher.patch.*
 import app.morphe.manager.ui.model.ApkRequest
 import app.morphe.manager.ui.model.DownloadedApkLookup
+import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.PostPatchPrompts
 import app.morphe.manager.ui.model.SourceQuestion
 import app.morphe.manager.ui.model.createApkDownloadHelperRequest
@@ -767,17 +768,17 @@ class BatchPatcherViewModel(
      * Keyed by item rather than by package: an app queued in several cloned copies produces one
      * request per copy, and they all share the package name they were cloned from.
      */
-    fun installRequests(state: BatchRunState?): Map<String, InstallQueueRequest> =
+    fun installRequests(state: BatchRunState?): Map<String, InstallRequest> =
         state?.patchedItems.orEmpty().mapNotNull { item ->
             if (item.installOutcome == BatchInstallOutcome.INSTALLED) return@mapNotNull null
-            val file = item.patchedBuild?.file ?: return@mapNotNull null
-            item.id to InstallQueueRequest(
-                file = file,
-                appName = item.shownName,
-                originalPackageName = item.packageName,
+            val build = item.patchedBuild ?: return@mapNotNull null
+            item.id to InstallRequest(
+                app = PatchedApp(build.exportData.packageName, item.packageName, item.shownName),
+                file = build.file,
                 builtForMount = item.useMount,
                 // The run leaves it behind for this alone
                 stockApk = (item.source as? BatchApkSource.UserFile)?.file?.takeIf { item.useMount },
+                patchedFromInstalled = item.source is BatchApkSource.Installed,
                 onPersistApp = { packageName, installType ->
                     coordinator.recordInstall(item, packageName, installType)
                 },

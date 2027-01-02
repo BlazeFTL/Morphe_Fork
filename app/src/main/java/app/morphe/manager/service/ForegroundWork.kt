@@ -32,16 +32,28 @@ class ForegroundWork internal constructor(private val host: ForegroundHost) {
         field = MutableStateFlow(false)
 
     /** Holds the foreground for work shown as [content], until the [Hold] is closed. */
-    fun hold(content: OngoingContent): Hold = synchronized(this) {
-        Hold(content).also {
-            holds += it
-            underWay.value = true
-            host.show(content)
-        }
-    }
+    fun hold(content: OngoingContent): Hold = Hold(content).also { it.take() }
 
     /** A hold on the foreground for one piece of work. */
     inner class Hold internal constructor(private var content: OngoingContent) : AutoCloseable {
+        internal fun take() {
+            synchronized(this@ForegroundWork) {
+                holds += this
+                underWay.value = true
+                host.show(content)
+            }
+        }
+
+        /** Lets the foreground go while [wait] runs, for work that stands still until the user answers. */
+        suspend fun <R> letGoDuring(wait: suspend () -> R): R {
+            close()
+            return try {
+                wait()
+            } finally {
+                take()
+            }
+        }
+
         /** Shows the work as [content] from now on, at once while it is the newest. */
         fun update(content: OngoingContent) {
             synchronized(this@ForegroundWork) {

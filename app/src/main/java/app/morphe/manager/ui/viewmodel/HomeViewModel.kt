@@ -373,14 +373,13 @@ class HomeViewModel(
     fun openApp(packageName: String) = pm.launch(packageName)
 
     /** What installs the saved builds of [items] again, those with no record or no saved build left out. */
-    fun reinstallRequests(items: List<HomeAppItem>): List<InstallQueueRequest> = items.mapNotNull { item ->
+    fun reinstallRequests(items: List<HomeAppItem>): List<InstallRequest> = items.mapNotNull { item ->
         val installed = item.installedApp ?: return@mapNotNull null
         val savedFile = item.savedApkFile ?: return@mapNotNull null
-        InstallQueueRequest(
+        InstallRequest(
+            app = PatchedApp(installed.currentPackageName, installed.originalPackageName, item.displayName),
             file = savedFile,
-            appName = item.displayName,
-            originalPackageName = installed.originalPackageName,
-            installedApp = installed,
+            record = installed,
             onPersistApp = { packageName, installType ->
                 persistReinstalledApp(installed, packageName, installType)
             },

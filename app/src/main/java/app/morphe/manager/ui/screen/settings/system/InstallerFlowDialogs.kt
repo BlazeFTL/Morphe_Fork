@@ -15,9 +15,9 @@ import app.morphe.manager.ui.screen.shared.rememberAppColor
 import app.morphe.manager.ui.viewmodel.InstallViewModel
 
 /**
- * What an install through [installViewModel] asks the user of its installer: the one to use, how to
- * go on where it is unavailable, and whether a mount may downgrade the app. Called once for each
- * installer: on the screen that has it to itself ([app.morphe.manager.ui.screen.HomeScreen],
+ * What an install through [installViewModel] asks the user: the installer to use, how to go on where
+ * it is unavailable, what to do about an app in the way, and whether a mount may downgrade the app.
+ * Called once for each installer: on the screen that has it to itself ([app.morphe.manager.ui.screen.HomeScreen],
  * [app.morphe.manager.ui.screen.PatcherScreen], [SavedApksScreen], etc.), or over all of them for the
  * one the pages of the apps share.
  */
@@ -26,32 +26,38 @@ fun InstallerFlowDialogs(
     installViewModel: InstallViewModel
 ) {
     AskOnScreen(
-        subject = installViewModel.unavailableInstaller,
+        subject = installViewModel.installerUnavailable.subject,
         screen = { request, unavailable ->
             Screen.InstallerUnavailable(request, unavailable.installer, unavailable.reason)
         },
-        onAnswer = installViewModel::answerUnavailableInstaller
+        onAnswer = installViewModel.installerUnavailable::answer
     )
 
     AskOnScreen(
-        subject = installViewModel.installerChoiceFor,
+        subject = installViewModel.installerChoice.subject,
         screen = { request, packageName -> Screen.InstallerChoice(request, packageName) },
-        onAnswer = installViewModel::answerInstallerChoice
+        onAnswer = installViewModel.installerChoice::answer
     )
 
-    installViewModel.mountDowngradeDialog?.let { dialogState ->
+    AskOnScreen(
+        subject = installViewModel.conflict.subject,
+        screen = { request, asked -> Screen.InstallConflict(request, asked.app, asked.conflict, asked.isExpected) },
+        onAnswer = installViewModel.conflict::answer
+    )
+
+    installViewModel.mountDowngrade.subject?.let { downgrade ->
         ConfirmDialog(
             title = stringResource(R.string.mount_downgrade_title),
             message = stringResource(
                 R.string.mount_downgrade_message,
-                dialogState.label,
-                dialogState.installedVersion,
-                dialogState.stockVersion
+                downgrade.label,
+                downgrade.installedVersion,
+                downgrade.stockVersion
             ),
             primaryText = stringResource(R.string.continue_),
-            onConfirm = { installViewModel.answerMountDowngrade(proceed = true) },
-            onDismiss = { installViewModel.answerMountDowngrade(proceed = false) },
-            accentColor = rememberAppColor(dialogState.packageName),
+            onConfirm = { installViewModel.mountDowngrade.answer(true) },
+            onDismiss = { installViewModel.mountDowngrade.answer(null) },
+            accentColor = rememberAppColor(downgrade.packageName),
             notice = stringResource(R.string.mount_downgrade_notice)
         )
     }

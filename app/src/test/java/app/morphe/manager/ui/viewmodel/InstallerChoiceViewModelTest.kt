@@ -12,6 +12,7 @@ import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.notification.OngoingContent
 import app.morphe.manager.service.ForegroundHost
 import app.morphe.manager.service.ForegroundWork
+import app.morphe.manager.ui.model.PatchedApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
@@ -66,10 +67,16 @@ class InstallerChoiceViewModelTest {
         runBlocking { koin.get<PreferencesManager>().afterPatching.update(AfterPatching.ASK_INSTALLER) }
         val install = koin.get<InstallViewModel>()
 
-        install.install(File("patched.apk"), "com.example.app", onPersistApp = { _, _ -> true })
-        runMain(10.seconds) { install.installerChoiceFor != null }
+        install.install(
+            InstallRequest(
+                app = PatchedApp("com.example.app", "com.example.app", "Example"),
+                file = File("patched.apk"),
+                onPersistApp = { _, _ -> true }
+            )
+        )
+        runMain(10.seconds) { install.installerChoice.subject != null }
 
-        assertEquals("com.example.app", install.installerChoiceFor)
+        assertEquals("com.example.app", install.installerChoice.subject)
         assertNotNull(installerManager.knownEntries)
     }
 }

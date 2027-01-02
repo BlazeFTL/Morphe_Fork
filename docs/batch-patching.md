@@ -123,6 +123,11 @@ each card:
 - **Installed** - the patched APK is now on the device.
 - **Install failed** - with the reason underneath.
 
+An app already on the device can keep the patched one from being installed, most often because it
+is signed with another key. **Install all** goes past it and installs the rest, then asks about
+each such app in turn and offers to uninstall it first. Skip it and its card stays as
+**Install failed**.
+
 Use **Install all** at the bottom, or the install button on a single card when you only want
 one. An installed app drops out of both: its card swaps the install button for **Open**, and
 **Install all** covers only what is left. After a long run that is how you tell at a glance

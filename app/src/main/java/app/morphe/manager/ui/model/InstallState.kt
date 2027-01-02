@@ -52,6 +52,10 @@ sealed interface InstallState {
         /** Whether uninstalling [packageName] here makes way. */
         val canUninstall: Boolean get() = owner == PackageOwner.USER
 
+        /** Whether nothing but the key of the installed app is in the way, which an uninstall here clears. */
+        val isInstalledKey: Boolean
+            get() = canUninstall && permissionHolders.isEmpty() && reason == InstallConflictReason.DIFFERENT_KEY
+
         /** What the user needs to know about the conflict. */
         val hint: ConflictHint get() = when {
             permissionHolders.isNotEmpty() -> ConflictHint(

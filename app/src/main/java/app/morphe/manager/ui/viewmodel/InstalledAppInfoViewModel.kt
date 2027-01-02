@@ -22,7 +22,6 @@ import androidx.lifecycle.viewModelScope
 import app.morphe.manager.R
 import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.data.room.apps.installed.InstalledApp
-import app.morphe.manager.data.room.apps.installed.reinstallsByMount
 import app.morphe.manager.domain.apk.ApkFormFactorResolver
 import app.morphe.manager.domain.apk.InstalledPatchState
 import app.morphe.manager.domain.apk.LocalApkSources
@@ -45,6 +44,7 @@ import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.selection.appliedPatches
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.ui.model.InstallState
+import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.appliedBundles
 import app.morphe.manager.ui.model.displayedPackageInfo
 import app.morphe.manager.ui.model.trackedInstallPresentation
@@ -184,12 +184,6 @@ class InstalledAppInfoViewModel(
     val installSwitchesToMount: Boolean
         get() = mountsByDefault && installedApp?.installType != InstallType.MOUNT
 
-    private val earlierInstallState = installer.installState
-
-    /** What an install from this page ran into, until it is answered. */
-    val installConflict: InstallState.Conflict?
-        get() = (installer.installState as? InstallState.Conflict).takeIf { it !== earlierInstallState }
-
     // Counts the changes to the install that its record does not tell
     private val stateChanges = MutableStateFlow(0)
 
@@ -263,16 +257,18 @@ class InstalledAppInfoViewModel(
     fun installSavedCopy() {
         val app = installedApp ?: return
         val savedApk = usableSavedApk ?: return
-        val record: suspend (String, InstallType) -> Boolean = { installedPackageName, installType ->
-            installedAppRepository.recordReinstall(app, installedPackageName, installType)
-            installedAppRepository.notifyAppStateChanged(installedPackageName)
-            true
-        }
-        if (app.reinstallsByMount(mountsByDefault)) {
-            installer.installSavedMount(savedApk, app.currentPackageName, record)
-        } else {
-            installer.install(savedApk, app.originalPackageName, record)
-        }
+        installer.install(
+            InstallRequest(
+                app = PatchedApp(app.currentPackageName, app.originalPackageName, appLabel.value),
+                file = savedApk,
+                record = app,
+                onPersistApp = { installedPackageName, installType ->
+                    installedAppRepository.recordReinstall(app, installedPackageName, installType)
+                    installedAppRepository.notifyAppStateChanged(installedPackageName)
+                    true
+                }
+            )
+        )
     }
 
     /**

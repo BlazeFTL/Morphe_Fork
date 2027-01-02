@@ -124,18 +124,6 @@ class PatcherViewModel(
     var build by mutableStateOf<PatchedBuild?>(null)
         private set
 
-    /**
-     * The conflict the install has stopped at, where that is with the installed app this run was
-     * patched from. Its key was bound to differ, so the user is asked about it on a page of its own
-     * instead of the result showing a failure. Only one that an uninstall here clears, as the page
-     * speaks of it.
-     */
-    val expectedConflict: InstallState.Conflict?
-        get() = (installer.installState as? InstallState.Conflict)?.takeIf {
-            selectedApp.fromInstalledDevice && !usingMountInstall && it.canUninstall &&
-                    it.permissionHolders.isEmpty() && it.reason == InstallConflictReason.DIFFERENT_KEY
-        }
-
     private val _patchingFailedChannel = Channel<Unit>(Channel.CONFLATED)
 
     /** Fires once a run fails, for the screen to open the error on. A recreated screen does not hear it again. */
@@ -785,31 +773,32 @@ class PatcherViewModel(
         heldInstall = null
     }
 
-    // Started by the run itself, an install clears a conflict by itself, since nobody is there
-    // to answer for it
     private suspend fun startInstall(automatic: Boolean) {
         installStarted = true
-        if (usingMountInstall) {
-            installer.installMount(
-                outputFile = builtFile,
-                inputFile = selectedApp.file,
-                inputIsTemporary = selectedApp.temporary,
-                packageName = packageName,
-                onPersistApp = ::recordInstall
-            )
-            return
-        }
+        val built = build?.exportData
         val install = {
             installer.install(
-                outputFile = builtFile,
-                originalPackageName = packageName,
-                onPersistApp = ::recordInstall,
-                autoUninstallOnConflict = automatic
+                InstallRequest(
+                    app = PatchedApp(
+                        packageName = built?.packageName ?: packageName,
+                        originalPackageName = packageName,
+                        name = built?.appName ?: packageName
+                    ),
+                    file = builtFile,
+                    builtForMount = usingMountInstall,
+                    stockApk = selectedApp.file,
+                    deletesStockApk = selectedApp.temporary,
+                    patchedFromInstalled = selectedApp.fromInstalledDevice,
+                    isAutomatic = automatic,
+                    showsConflicts = true,
+                    onPersistApp = ::recordInstall
+                )
             )
         }
         // A fresh attempt supersedes whatever the user answered to the previous one
         renameDeclined = false
-        val warning = if (renameConfirmed) null else renameWarning()
+        // A mount stays over the app the run was aimed at, whatever the patches call it
+        val warning = if (usingMountInstall || renameConfirmed) null else renameWarning()
         if (warning == null) install() else heldInstall = HeldInstall(warning, install)
     }
 

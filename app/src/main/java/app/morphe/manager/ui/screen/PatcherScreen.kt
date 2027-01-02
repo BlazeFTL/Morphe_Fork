@@ -187,13 +187,6 @@ private fun PatcherScreenContent(
         }
     }
 
-    val expectedConflict = patcherViewModel.expectedConflict
-    AskOnScreen(
-        subject = expectedConflict.takeIf { installPromptsShown },
-        screen = { request, conflict -> Screen.InstallConflict(request, patchedApp, conflict, isExpected = true) },
-        onAnswer = installViewModel::answerConflict
-    )
-
     if (installPromptsShown) {
         PostPatchPromptDialogs(
             prompts = patcherViewModel.postPatchPrompts,
@@ -289,14 +282,8 @@ private fun PatcherScreenContent(
             // Auto-install stops at the rename warning, so the screen must
             // not go on claiming install the user has yet to allow
             patcherViewModel.heldInstallWarning == null && !patcherViewModel.renameDeclined
-    // The state the result screen and the way back to it are drawn from answers two things the
-    // installer's own does not: an auto-install is under way before it is reported, and a
-    // conflict asked about on a page of its own is not a screen state at all
-    val shownInstallState = when {
-        autoInstallUnderWay -> InstallState.Installing()
-        expectedConflict != null -> InstallState.Ready
-        else -> installState
-    }
+    // An auto-install is under way before the installer reports it
+    val shownInstallState = if (autoInstallUnderWay) InstallState.Installing() else installState
 
     // Main content
     Column(
@@ -345,10 +332,7 @@ private fun PatcherScreenContent(
                         usingMountInstall = usingMountInstall,
                         installActions = InstallResultActions(
                             onInstall = patcherViewModel::installPatchedApp,
-                            onUninstall = { packageName ->
-                                installViewModel.requestUninstall(packageName, installAfterUninstall = true)
-                            },
-                            onIgnoreSignatureMismatch = installViewModel::installIgnoringSignatureMismatch,
+                            onSettleConflict = installViewModel::settleConflict,
                             onOpen = { installViewModel.openApp() },
                             onShowInstallError = { showFailure(PatcherFailure.INSTALL) },
                             onReopenInstaller = installViewModel::reopenInstaller,

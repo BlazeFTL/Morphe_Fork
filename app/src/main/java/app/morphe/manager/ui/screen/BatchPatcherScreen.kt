@@ -52,7 +52,7 @@ import app.morphe.manager.ui.screen.settings.system.PrePatchInstallerDialog
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.viewmodel.BatchPatcherViewModel
 import app.morphe.manager.ui.viewmodel.HomeApps
-import app.morphe.manager.ui.viewmodel.InstallQueueRequest
+import app.morphe.manager.ui.viewmodel.InstallRequest
 import app.morphe.manager.ui.viewmodel.InstallViewModel
 import app.morphe.manager.util.*
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -115,7 +115,7 @@ fun BatchPatcherScreen(
     val current = rememberWhileVisible(visible = viewModel.isOpen, value = state.takeIf { viewModel.isPlanned })
     // One list drives both "Install all" and the button of each card
     val installRequestsByItem = remember(current?.items) { viewModel.installRequests(current) }
-    val installRequests: List<InstallQueueRequest> = installRequestsByItem.values.toList()
+    val installRequests: List<InstallRequest> = installRequestsByItem.values.toList()
 
     val useExpertMode by viewModel.useExpertMode.getAsState()
     val autoDownloadApkHelpers by viewModel.autoDownloadApkHelpers.getAsState()

@@ -200,14 +200,6 @@ fun InstalledAppInfoScreen(
         }
     }
 
-    AskOnScreen(
-        subject = viewModel.installConflict,
-        screen = { request, conflict ->
-            Screen.InstallConflict(request, PatchedApp(packageName, catalogPackageName, appLabel), conflict)
-        },
-        onAnswer = installViewModel::answerConflict
-    )
-
     // Every question raised over the page wears the app's color, as the page itself does
     ProvideAccent(infoAccentColor) {
         if (showMountWarning) {
