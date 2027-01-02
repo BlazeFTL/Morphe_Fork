@@ -383,7 +383,7 @@ private fun SiteDownloadButton(
         stringResource(R.string.home_download_instructions_download_button_toast_6),
     )
     var clickCount by remember { mutableIntStateOf(0) }
-    val onClick = {
+    val onClick: () -> Unit = {
         clickCount++
         messages.show(nudges.getOrElse(clickCount - 1) { nudges.last() }, long = true)
     }

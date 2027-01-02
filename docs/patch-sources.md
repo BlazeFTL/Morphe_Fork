@@ -198,7 +198,8 @@ Extra sources change how patching behaves:
 - **Simple mode** asks which source to use on the **Select patch source** page whenever more
   than one has patches for the app you tapped.
 - **Expert mode** gives each source its own tab on the patch selection screen. The
-  **Selections** panel there applies to the tab you are viewing.
+  **Selections** menu there says which of its entries apply to the tab you are viewing and which
+  to all sources.
 
 ### Choosing sources per app
 

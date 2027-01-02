@@ -74,15 +74,15 @@ stored before touching it.
 
 The menu of a source's row offers:
 
-- **Copy** - fills this entry from another saved selection, as **Copy into** in
-  [the Selections panel](patching-expert-mode.md#the-selections-panel) does. Only patches that
+- **Copy** - fills this entry from another saved selection, as **Copy another selection** in
+  [the Selections menu](patching-expert-mode.md#the-selections-menu) does. Only patches that
   exist in both are copied.
 - **Import** and **Export** - a JSON file of this selection and its options. Importing asks
   whether to **Replace existing** or **Merge with existing**, exactly like the settings
   backup.
 - **Reset** - drops what is saved for this source of the app.
 
-A set is only renamed or deleted here, since you switch to it from the Selections panel.
+A set is only renamed or deleted here, since you switch to it from the Selections menu.
 
 **Import** and **Export** at the bottom of the page cover every app at once, and **Reset** in the
 header drops everything. To reset only some apps, long-press one and select the others. Morphe

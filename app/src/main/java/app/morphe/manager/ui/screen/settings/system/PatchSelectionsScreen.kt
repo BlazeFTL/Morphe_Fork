@@ -23,8 +23,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.morphe.manager.R
 import app.morphe.manager.domain.apk.AppDataSource
 import app.morphe.manager.domain.repository.SelectionSetSummary
-import app.morphe.manager.ui.model.CopyTarget
+import app.morphe.manager.domain.selection.CopyTarget
+import app.morphe.manager.domain.selection.SelectionCopy
 import app.morphe.manager.ui.model.SavedSelection
+import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.viewmodel.ImportExportViewModel
 import app.morphe.manager.ui.viewmodel.SelectionApp
@@ -91,6 +93,10 @@ fun PatchSelectionsScreen(
     val selectedPackages = rememberSelectionState<String>()
     LaunchedEffect(selections) { selectedPackages.retain { it in selections.keys } }
 
+    // Written to the database at once here, unlike while choosing patches, where it is held until
+    // the user proceeds to patching
+    val copyPicker = rememberScreenForResult<SelectionCopy> { copy -> copy?.let(settingsViewModel::copySelection) }
+
     PatchSelectionsContent(
         data = PatchSelectionData(
             selections = selections,
@@ -104,25 +110,9 @@ fun PatchSelectionsScreen(
         onShowResetAllConfirmation = { showResetAllConfirmation.value = true },
         onSetResetTarget = { resetTarget.value = it },
         onOpen = onOpen,
-        onOpenCopyFromBundle = { target -> settingsViewModel.openCopy(target) },
+        onOpenCopyFromBundle = { target -> copyPicker.open { request -> Screen.CopySelection(request, target) } },
         onDeleteSet = { pendingSetDelete.value = it },
         onRenameSet = { pendingSetRename.value = it },
-        // Written to the database at once here, unlike the expert-mode panel, which stages its
-        // changes until the user proceeds to patching
-        selectionPanel = settingsViewModel.copyTarget?.takeIf { settingsViewModel.selectionPanel.isOpen }?.let { target ->
-            {
-                val panel = settingsViewModel.selectionPanel
-                SelectionPanel(
-                    title = target.appDisplayName,
-                    sets = null,
-                    copyTargetName = bundleNames[target.bundleUid]
-                        ?: stringResource(R.string.settings_system_patch_selection_source_format, target.bundleUid),
-                    candidates = panel.candidates,
-                    onCopy = { candidate -> settingsViewModel.copySelectionFromBundle(target, candidate) },
-                    onClose = panel::close
-                )
-            }
-        },
         onImportUriPicked = { pendingImportUri = it },
         onShowResetSelectedConfirmation = { showResetSelectedConfirmation.value = true }
     )
@@ -231,7 +221,6 @@ private fun PatchSelectionsContent(
     onOpenCopyFromBundle: (CopyTarget) -> Unit,
     onDeleteSet: (SelectionSetSummary) -> Unit,
     onRenameSet: (SelectionSetSummary) -> Unit,
-    selectionPanel: (@Composable () -> Unit)?,
     onImportUriPicked: (Uri) -> Unit,
     onShowResetSelectedConfirmation: () -> Unit
 ) {
@@ -257,7 +246,6 @@ private fun PatchSelectionsContent(
             it.packageName.contains(query, ignoreCase = true) || it.displayName.contains(query, ignoreCase = true)
         }
     }
-    val isSelecting = selectedPackages.isActive && selectionPanel == null
 
     PageScaffold(
         header = {
@@ -272,7 +260,7 @@ private fun PatchSelectionsContent(
                 search = search,
                 searchLabel = stringResource(R.string.home_search_apps),
                 searchEnabled = isSearchable,
-                takeover = if (isSelecting) {
+                takeover = if (selectedPackages.isActive) {
                     ListSelection(
                         selection = selectedPackages,
                         // An app with only sets kept for it has nothing to reset
@@ -299,7 +287,7 @@ private fun PatchSelectionsContent(
                 )
             }
         },
-        bottomBar = selectionPanel ?: if (isSelecting) {
+        bottomBar = if (selectedPackages.isActive) {
             {
                 SelectionBar(
                     selection = selectedPackages,
@@ -415,8 +403,8 @@ private fun SelectionList(
                             onShowDetails = {
                                 onOpen(SavedSelection.Source(packageName, app.displayName, bundleUid))
                             },
-                            onCopyFromBundle = {
-                                onOpenCopyFromBundle(CopyTarget(packageName, bundleUid, app.displayName))
+                            onCopyFromBundle = { sourceName ->
+                                onOpenCopyFromBundle(CopyTarget(packageName, app.displayName, bundleUid, sourceName))
                             },
                             onImport = onImport,
                             segment = ListSegment.of(index + 1, rows),
@@ -446,8 +434,8 @@ private fun SelectionList(
 
 /**
  * Row of an app's block for a set kept for it: its name and how many patches it selects, which
- * opens them, and what can be done with it. A set is switched to from the expert-mode panel, so
- * here it can only be renamed or deleted.
+ * opens them, and what can be done with it. A set is switched to while choosing patches, so here it
+ * can only be renamed or deleted.
  */
 @Composable
 private fun SelectionSetItem(
@@ -464,7 +452,23 @@ private fun SelectionSetItem(
             icon = MaterialSymbols.Rounded.Bookmark,
             label = set.name,
             value = pluralStringResource(R.plurals.patch_count, set.patchCount, set.patchCount.toString()),
-            trailing = { RowActionsMenu(selectionSetActions(onRename = onRename, onDelete = onDelete)) },
+            trailing = {
+                RowActionsMenu(
+                    listOf(
+                        SelectionAction(
+                            icon = MaterialSymbols.Rounded.Edit,
+                            label = stringResource(R.string.rename),
+                            onClick = onRename
+                        ),
+                        SelectionAction(
+                            icon = MaterialSymbols.Rounded.Delete,
+                            label = stringResource(R.string.delete),
+                            onClick = onDelete,
+                            tone = ActionTone.Destructive
+                        )
+                    )
+                )
+            },
             contentPadding = SegmentRowPadding
         )
     }
@@ -627,7 +631,7 @@ private fun BundleSelectionItem(
     importExportViewModel: ImportExportViewModel,
     onReset: () -> Unit,
     onShowDetails: () -> Unit,
-    onCopyFromBundle: () -> Unit,
+    onCopyFromBundle: (sourceName: String) -> Unit,
     onImport: () -> Unit,
     segment: ListSegment,
     modifier: Modifier = Modifier
@@ -653,7 +657,7 @@ private fun BundleSelectionItem(
                         SelectionAction(
                             icon = MaterialSymbols.Rounded.Content_copy,
                             label = stringResource(R.string.copy),
-                            onClick = onCopyFromBundle
+                            onClick = { onCopyFromBundle(displayName) }
                         ),
                         SelectionAction(
                             icon = MaterialSymbols.Rounded.Download,

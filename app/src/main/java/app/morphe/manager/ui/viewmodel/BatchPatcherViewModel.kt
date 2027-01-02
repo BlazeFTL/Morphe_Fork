@@ -39,6 +39,7 @@ import app.morphe.manager.domain.manager.HomeAppButtonPreferences
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.InstalledAppRepository
 import app.morphe.manager.domain.repository.PatchBundleRepository
+import app.morphe.manager.domain.repository.SelectionSetRepository
 import app.morphe.manager.domain.repository.SourceMuteRepository
 import app.morphe.manager.domain.selection.PatchChanges
 import app.morphe.manager.domain.selection.PatchTarget
@@ -96,7 +97,7 @@ class BatchPatcherViewModel(
     updateDelivery: UpdateNotificationDelivery,
     downloadedApkFinder: DownloadedApkFinder,
     rootInstaller: RootInstaller,
-    private val selectionPanel: SelectionPanelController
+    private val selectionSetRepository: SelectionSetRepository
 ) : ViewModel(), RunSetup {
     val state = coordinator.state
 
@@ -550,23 +551,26 @@ class BatchPatcherViewModel(
         val bundles = patchBundleRepository
             .offeredBundleInfo(item.packageName, source.version, source.versionCode) { source.formFactor() }
             .filter { it.enabled }
+        val changes = if (prefs.useExpertMode.get()) {
+            savedConfiguration.changes(item.configurationKey, bundles, item.forceVersionMismatch)
+        } else {
+            null
+        }
 
         setUpItem = item
         patchChoice = PatchSelectionEditor(
             scope = viewModelScope,
             messages = messages,
-            panel = selectionPanel,
+            setRepository = selectionSetRepository,
             packageName = item.packageName,
             appName = item.appName,
             configurationKey = item.configurationKey,
             allBundles = bundles,
             savedSelection = item.selection,
             savedOptions = item.options,
-            changes = if (prefs.useExpertMode.get()) {
-                savedConfiguration.changes(item.configurationKey, bundles, item.forceVersionMismatch)
-            } else {
-                PatchChanges()
-            },
+            // What was picked in the queue is there to go back to before any run saved it
+            isFirstRun = changes == null && !item.selectionEdited,
+            changes = changes ?: PatchChanges(),
             // Same rule the plan was resolved with, see BatchPlanResolver
             allowIncompatible = item.forceVersionMismatch,
             // The plan was resolved against this app's install target and APK, so the editor has to

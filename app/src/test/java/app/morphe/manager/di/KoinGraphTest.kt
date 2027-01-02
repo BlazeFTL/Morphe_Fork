@@ -10,6 +10,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.work.WorkerParameters
+import app.morphe.manager.domain.selection.CopyTarget
 import app.morphe.manager.patcher.runtime.PatcherProcesses
 import app.morphe.manager.service.ForegroundHost
 import app.morphe.manager.ui.model.ChangelogRequest
@@ -21,6 +22,7 @@ import app.morphe.manager.ui.viewmodel.AppPatchSourcesViewModel
 import app.morphe.manager.ui.viewmodel.AppliedPatchesViewModel
 import app.morphe.manager.ui.viewmodel.BatchPatcherViewModel
 import app.morphe.manager.ui.viewmodel.ChangelogViewModel
+import app.morphe.manager.ui.viewmodel.CopySelectionViewModel
 import app.morphe.manager.ui.viewmodel.HeaderCreatorViewModel
 import app.morphe.manager.ui.viewmodel.HomeApps
 import app.morphe.manager.ui.viewmodel.HomeSourceList
@@ -103,6 +105,7 @@ class KoinGraphTest {
                 definition<SourceAppsViewModel>(Int::class),
                 definition<SourcePatchesViewModel>(Int::class),
                 definition<AppPatchSourcesViewModel>(Set::class),
+                definition<CopySelectionViewModel>(CopyTarget::class),
                 definition<LinkedSourceViewModel>(SourceLink::class),
                 definition<SourceFileViewModel>(Uri::class),
                 definition<PatcherProcesses>(Function1::class)

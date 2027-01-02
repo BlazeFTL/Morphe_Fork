@@ -55,6 +55,7 @@ import app.morphe.manager.ui.screen.settings.system.SavedPatchesScreen
 import app.morphe.manager.ui.screen.settings.system.SettingsExportScreen
 import app.morphe.manager.ui.screen.settings.system.SettingsImportScreen
 import app.morphe.manager.ui.screen.settings.system.ShizukuStatusScreen
+import app.morphe.manager.ui.screen.shared.CopySelectionScreen
 import app.morphe.manager.ui.screen.shared.CreatorGuideScreen
 import app.morphe.manager.ui.screen.shared.FilePickerScreen
 import app.morphe.manager.ui.screen.shared.HeaderCreatorScreen
@@ -423,6 +424,14 @@ private fun EntryProviderScope<Screen>.pickerScreens(navigator: Navigator) {
             categories = screen.categories,
             nameDescription = screen.nameDescription,
             onMove = { navigator.closeWith(screen, it) },
+            onBack = { navigator.close(screen) }
+        )
+    }
+
+    entry<Screen.CopySelection> { screen ->
+        CopySelectionScreen(
+            target = screen.target,
+            onCopy = { navigator.closeWith(screen, it) },
             onBack = { navigator.close(screen) }
         )
     }

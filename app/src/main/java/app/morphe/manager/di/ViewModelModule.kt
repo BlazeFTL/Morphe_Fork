@@ -78,8 +78,7 @@ val viewModelModule = module {
     viewModelOf(::HeaderCreatorViewModel)
     viewModelOf(::PatchedApksViewModel)
     viewModelOf(::OriginalApksViewModel)
-    // One of its own for each screen that edits a selection, as it holds that screen's panel
-    factoryOf(::SelectionPanelController)
+    viewModelOf(::CopySelectionViewModel)
     // Owned by the home view model, see its definition for what each is handed
     factoryOf(::HomeApps)
     factoryOf(::HomeSources)

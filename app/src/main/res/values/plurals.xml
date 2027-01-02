@@ -179,6 +179,14 @@
         <item quantity="one">%s selected</item>
         <item quantity="other">%s selected</item>
     </plurals>
+    <plurals name="expert_mode_patches_enabled">
+        <item quantity="one">%s patch enabled</item>
+        <item quantity="other">%s patches enabled</item>
+    </plurals>
+    <plurals name="expert_mode_patches_disabled">
+        <item quantity="one">%s patch disabled</item>
+        <item quantity="other">%s patches disabled</item>
+    </plurals>
     <plurals name="expert_mode_copy_from_bundle_done">
         <item quantity="one">Copied %s patch from selected bundle</item>
         <item quantity="other">Copied %s patches from selected bundle</item>

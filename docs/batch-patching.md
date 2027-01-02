@@ -76,7 +76,7 @@ that depends on the mode you are in:
 - **Expert mode** puts a **Choose patches** button on each card. It opens the same patch list
   the single-app flow uses, with a tab per source, and **Save** writes your choice into the
   queue. A successful run then keeps it as the app's saved selection. The list has the same
-  **Selections** panel as the single-app one, so a selection you built for one source can be
+  **Selections** menu as the single-app one, so a selection you built for one source can be
   copied into another instead of ticked again by hand.
 - **Simple mode** asks which source to use when you tap **Select APK** on an app more than one
   source has patches for, as it does before a single-app patch. Picking one drops the others for

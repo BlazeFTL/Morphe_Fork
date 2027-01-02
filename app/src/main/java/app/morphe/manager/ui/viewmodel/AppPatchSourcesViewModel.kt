@@ -94,7 +94,10 @@ class AppPatchSourcesViewModel(
         val changed = if (isOffered) state.value?.appsToKeepFrom(uid).orEmpty() else apps
         // Refusing to leave an app with nothing to patch from would otherwise read as a checkbox
         // that does nothing
-        if (changed.isEmpty()) return messages.show(R.string.home_app_patch_sources_last)
+        if (changed.isEmpty()) {
+            messages.show(R.string.home_app_patch_sources_last)
+            return
+        }
         viewModelScope.launch { sourceMuteRepository.setOffered(uid, changed, offered = !isOffered) }
     }
 }

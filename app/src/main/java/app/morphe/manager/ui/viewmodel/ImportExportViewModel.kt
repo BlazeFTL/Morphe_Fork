@@ -299,14 +299,11 @@ class ImportExportViewModel(
 
     /** [success], unless selections of [skipped] sources this device lacks could not be taken. */
     private fun showImported(@StringRes success: Int, skipped: Int) {
-        if (skipped == 0) return messages.show(success)
-        messages.show(
-            app.resources.getQuantityString(
-                R.plurals.settings_system_import_skipped_sources,
-                skipped,
-                skipped.toString()
-            )
-        )
+        if (skipped == 0) {
+            messages.show(success)
+        } else {
+            messages.showCount(R.plurals.settings_system_import_skipped_sources, skipped)
+        }
     }
 
     /**

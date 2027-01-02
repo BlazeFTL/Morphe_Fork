@@ -1326,6 +1326,16 @@ class PatchBundleRepository(
          * about it stays the last description of an app whose own artifacts are gone.
          */
         val allAppMetadata = BundleAppMetadata.buildFrom(info)
+
+        /**
+         * The patches source [uid] has for [packageName] whatever version they are made for, by the
+         * name a selection stores them under. Those of every build of the app, unless [formFactor]
+         * names one.
+         */
+        fun patchesFor(packageName: String, uid: Int, formFactor: FormFactor? = null): Map<String, PatchInfo> =
+            info[uid]?.forPackage(packageName, version = null, apkFormFactor = formFactor)
+                ?.patches.orEmpty()
+                .associateBy { it.name }
     }
 
     sealed class BundleState {

@@ -135,7 +135,7 @@ class PatchFlow(
     private val localApkSources: LocalApkSources,
     private val apks: PatchFlowApks,
     private val compatibleVersions: StateFlow<Map<String, List<BundledAppTarget>>?>,
-    private val selectionPanel: SelectionPanelController,
+    private val selectionSetRepository: SelectionSetRepository,
     private val patcherProcesses: PatcherProcesses,
     private val runPlanner: RunPlanner,
     downloadedApkFinder: DownloadedApkFinder
@@ -859,7 +859,7 @@ class PatchFlow(
                 patchChoice = PatchSelectionEditor(
                     scope = scope,
                     messages = messages,
-                    panel = selectionPanel,
+                    setRepository = selectionSetRepository,
                     packageName = selectedApp.packageName,
                     appName = run.appName,
                     allBundles = plan.allBundles,
@@ -867,6 +867,7 @@ class PatchFlow(
                     leadingBundleUid = plan.leadingBundleUid,
                     savedSelection = plan.patches,
                     savedOptions = plan.options,
+                    isFirstRun = plan.isFirstRun,
                     changes = plan.changes,
                     allowIncompatible = run.allowIncompatible,
                     target = plan.target

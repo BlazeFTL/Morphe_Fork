@@ -433,9 +433,9 @@ class BatchPlanResolver(
             .filter { it.declaresPackageName }
             .mapTo(mutableSetOf()) { it.name },
         leftOutPatchNames = patchesLeftOut(allowIncompatible),
-        otherVersionPatchNames = selectedForOtherVersions(patches.map { it to true }) {
+        otherVersionPatchNames = selectedForOtherVersions(patchesForOtherVersions()) {
             it.lockState(installerType, apkArchitecture)
-        }.mapTo(mutableSetOf()) { [patch, _] -> patch.name },
+        }.mapTo(mutableSetOf()) { it.name },
         otherBuildPatchNames = otherBuildPatches
     )
 

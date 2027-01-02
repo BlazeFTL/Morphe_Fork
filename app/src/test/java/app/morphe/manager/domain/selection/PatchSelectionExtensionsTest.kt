@@ -11,6 +11,8 @@ import app.morphe.manager.domain.selection.PatchSelectionUtils.hasCustomizedOpti
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasMissingRequiredOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.inSourceOrder
 import app.morphe.manager.domain.selection.PatchSelectionUtils.listedWith
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToDisable
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToEnable
 import app.morphe.manager.domain.selection.PatchSelectionUtils.requiredUnselected
 import app.morphe.manager.domain.selection.PatchSelectionUtils.resetOptionsForPatch
 import app.morphe.manager.domain.selection.PatchSelectionUtils.sanitizeForPatcher
@@ -482,13 +484,12 @@ class PatchSelectionExtensionsTest {
             1, patchFor("Current", setOf(LISTED_VERSION)), patchFor("Any", null),
             picked, locked, patchFor("Other unpicked", setOf("0.9"))
         )
-        val patches = bundle.patches.map { it to (it.name != "Other unpicked") }
 
         assertEquals(
             listOf("Other picked"),
-            bundle.selectedForOtherVersions(patches) {
+            bundle.selectedForOtherVersions(setOf("Current", "Any", "Other picked", "Other locked")) {
                 if (it.name == locked.name) PatchLockState.LockedOn else PatchLockState.None
-            }.map { [patch, _] -> patch.name }
+            }.map { it.name }
         )
     }
 
@@ -498,8 +499,30 @@ class PatchSelectionExtensionsTest {
 
         assertEquals(
             emptyList(),
-            bundle.selectedForOtherVersions(bundle.patches.map { it to true }) { PatchLockState.None }
+            bundle.selectedForOtherVersions(setOf("Other")) { PatchLockState.None }
         )
+    }
+
+    @Test
+    fun `turning all on keeps the universal patches until those made for the app are on`() {
+        val patches = listOf(patchFor("On", null), patchFor("Off", null), patchFor("Locked", null), patch("Universal"))
+        fun toEnable(vararg selected: String) = patches.patchesToEnable(selected.toSet()) {
+            if (it.name == "Locked") PatchLockState.LockedOff() else PatchLockState.None
+        }.map { it.name }
+
+        assertEquals(listOf("Off"), toEnable("On"))
+        assertEquals(listOf("Universal"), toEnable("On", "Off"))
+        assertEquals(emptyList(), toEnable("On", "Off", "Universal"))
+    }
+
+    @Test
+    fun `turning all off leaves the locked patches on`() {
+        val patches = listOf(patchFor("On", null), patchFor("Off", null), patchFor("Locked", null), patch("Universal"))
+        val toDisable = patches.patchesToDisable(setOf("On", "Locked", "Universal")) {
+            if (it.name == "Locked") PatchLockState.LockedOn else PatchLockState.None
+        }
+
+        assertEquals(listOf("On", "Universal"), toDisable.map { it.name })
     }
 
     @Test

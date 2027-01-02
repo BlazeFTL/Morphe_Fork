@@ -13,6 +13,8 @@ import app.morphe.manager.BuildConfig
 import app.morphe.manager.domain.batch.BatchTarget
 import app.morphe.manager.domain.installer.InstallerManager
 import app.morphe.manager.domain.manager.Category
+import app.morphe.manager.domain.selection.CopyTarget
+import app.morphe.manager.domain.selection.SelectionCopy
 import app.morphe.manager.patcher.progress.PatchRunReport
 import app.morphe.manager.ui.model.ApkProblem
 import app.morphe.manager.ui.model.CategoryTarget
@@ -350,6 +352,9 @@ sealed interface Screen : NavKey {
         val categories: List<Category>,
         @param:StringRes val nameDescription: Int
     ) : ForResult<CategoryTarget>
+
+    /** The selections of other apps and sources the one in [target] can be copied from, closed with the copy picked. */
+    data class CopySelection(override val request: String, val target: CopyTarget) : ForResult<SelectionCopy>
 
     /** The installers the install of [packageName] can go through, closed with the one picked. */
     data class InstallerChoice(

@@ -19,23 +19,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.morphe.manager.R
 import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.usesPrerelease
 import app.morphe.manager.domain.selection.PatchChanges
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasCustomizedOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasMissingRequiredOptions
-import app.morphe.manager.domain.selection.PatchSelectionUtils.hasUniversalToEnable
 import app.morphe.manager.domain.selection.PatchSelectionUtils.requiredUnselected
 import app.morphe.manager.domain.selection.PatchSelectionUtils.selectedForOtherVersions
+import app.morphe.manager.domain.selection.SelectionCopy
 import app.morphe.manager.domain.selection.renamesByDefault
 import app.morphe.manager.patcher.patch.PatchBundleInfo
 import app.morphe.manager.patcher.patch.PatchInfo
-import app.morphe.manager.patcher.patch.PatchLockState
 import app.morphe.manager.ui.model.buildText
+import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.ui.screen.patcher.UnusableOptionPathsDialog
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.ui.viewmodel.PatchSelectionEditor
@@ -43,50 +40,6 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.*
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
-
-/**
- * The source whose tab is open, as the selection panel heads with it: its name and how much of it
- * is selected, and the buttons acting on its patches in view.
- */
-@Stable
-private class OpenSource(
-    val bundle: PatchBundleInfo.Scoped,
-    val summary: String,
-    val actions: @Composable RowScope.() -> Unit
-)
-
-/** The [SelectionPanel] of [editor], given the source whose tab is open, which a copy lands in. */
-@Composable
-private fun EditorSelectionPanel(editor: PatchSelectionEditor, openSource: OpenSource?) {
-    val panel = editor.panel
-    val sets by remember(editor.packageName) { panel.setsFor(editor.packageName) }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val openBundle = openSource?.bundle
-    // Follows the open tab, which is the source a copy lands in
-    LaunchedEffect(openBundle?.uid) {
-        openBundle?.let { editor.loadCopyCandidates(it.uid) }
-    }
-    SelectionPanel(
-        title = stringResource(R.string.selection_panel_title),
-        subtitle = openSource?.summary,
-        headerActions = { openSource?.actions(this) },
-        sets = SelectionSetActions(
-            sets = sets,
-            canApplyRecommended = openBundle != null,
-            onApplyRecommended = { openBundle?.let { editor.resetToDefault(it.uid) } },
-            hasSavedSelection = editor.hasSavedSelection,
-            onRestoreSaved = editor::restoreSaved,
-            onApply = editor::applySet,
-            onSave = editor::saveSet,
-            onDelete = editor::deleteSet,
-            onRename = editor::renameSet
-        ),
-        copyTargetName = openBundle?.name,
-        candidates = panel.candidates.takeIf { panel.copyTargetUid == openBundle?.uid },
-        onCopy = editor::applyCopy,
-        onClose = panel::close
-    )
-}
 
 /**
  * Page to choose the patches of a run on and configure them, shown before patching in expert mode
@@ -112,7 +65,6 @@ fun PatchChoiceScreen(
     val totalSelectedCount = editor.totalSelectedCount
     val changes = editor.changes
     val hiddenSourceCount = editor.hiddenSources
-    val panel = editor.panel
     val sourcesByUid = rememberSourcesByUid()
     val totalPatchesCount = allPatchesInfo.sumOf { [_, patches] -> patches.size }
     val narrowedTo = allPatchesInfo.firstNotNullOfOrNull { [bundle, _] -> bundle.formFactor }
@@ -124,6 +76,7 @@ fun PatchChoiceScreen(
     }
     val search = rememberSearchFieldState()
     var showMultipleSourcesWarning by remember { mutableStateOf(false) }
+    val copyPicker = rememberScreenForResult<SelectionCopy> { copy -> copy?.let(editor::applyCopy) }
 
     // Both markers are keyed by bundle, since the same patch name can come from several sources
     // with values of its own. Recomputed whenever the selected patches or options change
@@ -146,7 +99,8 @@ fun PatchChoiceScreen(
 
     val otherVersionPatches = remember(allPatchesInfo) {
         allPatchesInfo.associate { [bundle, patches] ->
-            bundle.uid to bundle.selectedForOtherVersions(patches, editor::lockState)
+            val selected = patches.mapNotNullTo(mutableSetOf()) { [patch, isEnabled] -> patch.name.takeIf { isEnabled } }
+            bundle.uid to bundle.selectedForOtherVersions(selected, editor::lockState)
         }
     }
 
@@ -157,17 +111,8 @@ fun PatchChoiceScreen(
     // for this page only: the next open warns again
     var retiredNotices by rememberSaveable { mutableStateOf(emptySet<Int>()) }
 
-    // Names the filter holds on to, or null while it is off. A snapshot rather than a live read,
-    // so a patch unticked under the filter keeps its place instead of vanishing mid-edit
-    var selectedOnly by rememberSaveable { mutableStateOf<Map<Int, Set<String>>?>(null) }
+    val selectedOnly = editor.selectedOnly
     val isSelectedOnly = selectedOnly != null
-    fun toggleSelectedOnly() {
-        selectedOnly = if (isSelectedOnly) {
-            null
-        } else {
-            allPatchesInfo.patchNamesWhere { _, _, isEnabled -> isEnabled }
-        }
-    }
 
     val allPatches = remember(allPatchesInfo) { allPatchesInfo.flatMap { [_, patches] -> patches.map { it.first } } }
     val matchesPatch = rememberPatchMatcher(search.query, allPatches)
@@ -178,16 +123,15 @@ fun PatchChoiceScreen(
     val filteredPatchesByUid: Map<Int, List<Pair<PatchInfo, Boolean>>> =
         remember(allPatchesInfo, search.query, matchesPatch, selectedOnly) {
             val query = search.query.takeIf { it.isNotBlank() }
-            val onlySelected = selectedOnly
-            if (query == null && onlySelected == null) {
+            if (query == null && selectedOnly == null) {
                 return@remember allPatchesInfo.associate { [bundle, patches] -> bundle.uid to patches }
             }
 
             allPatchesInfo.mapNotNull { [bundle, patches] ->
-                val kept = onlySelected?.get(bundle.uid).orEmpty()
+                val kept = selectedOnly?.get(bundle.uid).orEmpty()
                 val filtered = patches.filter { [patch, _] ->
                     val matchesQuery = query == null || matchesPatch(patch)
-                    matchesQuery && (onlySelected == null || patch.name in kept)
+                    matchesQuery && (selectedOnly == null || patch.name in kept)
                 }
                 if (filtered.isEmpty()) null else bundle.uid to filtered
             }.toMap()
@@ -231,12 +175,14 @@ fun PatchChoiceScreen(
         query = search.query,
         order = isSelectedOnly
     )
-    // The source whose controls head the selection panel: the lone one, or the one whose tab is open
+    // The source the menu in the header acts on: the lone one, or the one whose tab is open
     val openBundle = displayedBundles.getOrNull(pagerState.openIndex)?.first
 
     // Back unwinds the filter before the page itself. Ahead of the header, whose search is then asked
     // first as the handler registered last
-    BackHandler(enabled = isSelectedOnly) { selectedOnly = null }
+    BackHandler(enabled = isSelectedOnly, onBack = editor::toggleSelectedOnly)
+
+    DisposableEffect(editor) { onDispose(editor::withdrawUndo) }
 
     PageScaffold(
         header = {
@@ -260,31 +206,12 @@ fun PatchChoiceScreen(
                 search = search,
                 searchLabel = stringResource(R.string.expert_mode_search)
             ) {
-                // Narrows how the list is shown rather than what is selected, so it stays in view
-                // while it is on rather than in the panel, which closes
-                val filterState = stringResource(
-                    if (isSelectedOnly) {
-                        R.string.expert_mode_selected_only_on
-                    } else {
-                        R.string.expert_mode_selected_only_off
-                    }
-                )
-                TitleAction(
-                    icon = MaterialSymbols.Rounded.Filter_alt,
-                    contentDescription = stringResource(R.string.expert_mode_selected_only),
-                    onClick = ::toggleSelectedOnly,
-                    style = TitleActionStyle.Toggle,
-                    active = isSelectedOnly,
-                    // Still switchable off after the last patch is unticked under the filter
-                    enabled = totalSelectedCount > 0 || isSelectedOnly,
-                    modifier = Modifier.semantics { stateDescription = filterState }
-                )
-                TitleAction(
-                    icon = MaterialSymbols.Rounded.Bookmarks,
-                    contentDescription = stringResource(R.string.selection_panel_title),
-                    onClick = panel::toggle,
-                    style = TitleActionStyle.Toggle,
-                    active = panel.isOpen
+                SelectionsAction(
+                    editor = editor,
+                    openSource = openBundle,
+                    namesSources = hasTabs,
+                    onCopy = { target -> copyPicker.open { request -> Screen.CopySelection(request, target) } },
+                    onUniversalEnabled = { patchSections.setExpanded(it, UNIVERSAL_GROUP_KEY, true) }
                 )
             }
             // The tabs between the sources stay put while the patches scroll
@@ -334,30 +261,6 @@ fun PatchChoiceScreen(
                 )
             )
         },
-        // Docked under the list rather than over it, so a set applied or a copy made shows in the
-        // list above the panel at once
-        bottomBar = if (panel.isOpen) {
-            {
-                // Kept on a tab the filters emptied, so its buttons gray out rather than the
-                // panel's head changing under the user
-                val openSource = openBundle?.let { bundle ->
-                    val patches = filteredPatchesByUid[bundle.uid].orEmpty()
-                    OpenSource(
-                        bundle = bundle,
-                        summary = "${bundle.name} · ${patches.count { [_, isEnabled] -> isEnabled }}/${patches.size}",
-                        actions = {
-                            BundleControls(
-                                editor = editor,
-                                bundle = bundle,
-                                patches = patches,
-                                onExpandUniversal = { patchSections.setExpanded(it, UNIVERSAL_GROUP_KEY, true) }
-                            )
-                        }
-                    )
-                }
-                EditorSelectionPanel(editor, openSource)
-            }
-        } else null,
         hideFooterWhileTyping = true
     ) {
         RetireUnstableNotice(
@@ -463,7 +366,7 @@ private data class PatchMarkers(
     val missingRequiredOptions: Map<Int, Set<String>>,
     val customOptions: Map<Int, Set<String>>,
     val requiredUnselected: Map<Int, Map<String, List<String>>>,
-    val otherVersionPatches: Map<Int, List<Pair<PatchInfo, Boolean>>>,
+    val otherVersionPatches: Map<Int, List<PatchInfo>>,
     val unstableNotices: Set<Int>
 )
 
@@ -562,41 +465,6 @@ private inline fun List<Pair<PatchBundleInfo.Scoped, List<Pair<PatchInfo, Boolea
 }.toMap()
 
 /**
- * Select all and deselect all for one bundle, wired to the patches currently in view: what turning
- * all on or off reaches is what the search and the filters left on screen.
- */
-@Composable
-private fun BundleControls(
-    editor: PatchSelectionEditor,
-    bundle: PatchBundleInfo.Scoped,
-    patches: List<Pair<PatchInfo, Boolean>>,
-    onExpandUniversal: (bundleUid: Int) -> Unit
-) {
-    val holdsUniversal = editor.selectAllHoldsUniversal(bundle.uid, patches)
-    // Locked patches stay as they are either way, so they decide neither
-    val canEnableMore = patches.any { [patch, isEnabled] ->
-        !isEnabled && editor.lockState(patch) !is PatchLockState.LockedOff
-    }
-    val canDisable = patches.any { [patch, isEnabled] ->
-        isEnabled && editor.lockState(patch) != PatchLockState.LockedOn
-    }
-
-    BulkSelectActions(
-        canEnableMore = canEnableMore,
-        canDisable = canDisable,
-        holdsUniversalPatches = holdsUniversal,
-        // The tap that applies every universal patch at once warns first
-        warnOnUniversalAll = !holdsUniversal && patches.hasUniversalToEnable(editor::lockState),
-        onSelectAll = {
-            // This tap enables the universal patches, so it has to show what it turned on
-            if (!holdsUniversal) onExpandUniversal(bundle.uid)
-            editor.selectAll(bundle.uid, patches)
-        },
-        onDeselectAll = { editor.deselectAll(bundle.uid, patches) }
-    )
-}
-
-/**
  * One bundle's scrolling list: its warnings, the patches it no longer offers, then the ones it does
  * block by block, each behind a collapsible header of its own. Every row animates its own placement,
  * so search results and the fold settle instead of jumping.
@@ -660,7 +528,7 @@ private fun BundlePatchList(
         // warning, which retires and would move the button from under a tap
         if (otherVersionPatches.isNotEmpty() && !isFiltering) {
             otherVersionsNotice(otherVersionPatches.size) {
-                editor.deselectAll(bundle.uid, otherVersionPatches)
+                editor.disable(bundle.uid, otherVersionPatches)
             }
         }
 

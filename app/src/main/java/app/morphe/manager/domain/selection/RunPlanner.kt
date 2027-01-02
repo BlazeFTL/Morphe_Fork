@@ -59,6 +59,8 @@ sealed interface RunPlan {
      * @param allBundles Every source the app has patches in, those in [mutedSources] included,
      *   which the screen can offer back.
      * @param leadingBundleUid The source the screen opens on.
+     * @param isFirstRun Whether nothing was picked for the app before, so [patches] are what the
+     *   sources recommend rather than a selection to go back to.
      * @param changes What the sources changed since the selection was saved, see [PatchChanges].
      */
     class Expert(
@@ -67,6 +69,7 @@ sealed interface RunPlan {
         val leadingBundleUid: Int?,
         val patches: PatchSelection,
         val options: Options,
+        val isFirstRun: Boolean,
         val changes: PatchChanges,
         val target: PatchTarget
     ) : RunPlan
@@ -203,6 +206,7 @@ class RunPlanner(
         fun expert(
             patches: PatchSelection,
             options: Options,
+            isFirstRun: Boolean,
             changes: PatchChanges = PatchChanges()
         ) = RunPlan.Expert(
             allBundles = availableBundles,
@@ -214,6 +218,7 @@ class RunPlanner(
                 ?.firstOrNull()?.uid,
             patches = target.applyTo(patches, allBundles),
             options = options,
+            isFirstRun = isFirstRun,
             changes = changes,
             target = target
         )
@@ -229,7 +234,9 @@ class RunPlanner(
             ) else emptyMap()
 
             // Nothing saved can stand in for it: a run building a copy saves only once it is over
-            if (picked != null) return expert(heldBackSelections + picked.patches, picked.options)
+            if (picked != null) {
+                return expert(heldBackSelections + picked.patches, picked.options, isFirstRun = false)
+            }
 
             val saved = savedConfiguration.selection(
                 configurationKey,
@@ -251,13 +258,14 @@ class RunPlanner(
             return expert(
                 patches = heldBackSelections + patches,
                 options = options,
+                isFirstRun = saved == null,
                 changes = saved?.changes ?: PatchChanges()
             )
         }
 
         return when (val choice = simpleModeChoice(contributingBundles, allBundles, bundleUid, target, request.allowIncompatible)) {
             // What is saved belongs to expert mode, so the selection opens with nothing picked
-            SimpleChoice.NothingByDefault -> expert(emptyMap(), emptyMap())
+            SimpleChoice.NothingByDefault -> expert(emptyMap(), emptyMap(), isFirstRun = true)
 
             is SimpleChoice.Choose -> RunPlan.ChooseSource(choice.candidates)
 

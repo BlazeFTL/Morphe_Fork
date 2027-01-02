@@ -34,6 +34,7 @@ import app.morphe.manager.domain.manager.*
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.selection.RunPlanner
 import app.morphe.manager.domain.selection.SavedPatchConfiguration
+import app.morphe.manager.domain.selection.SelectionCopies
 import app.morphe.manager.domain.translation.ContentTranslator
 import app.morphe.manager.notification.UpdateNotificationDelivery
 import app.morphe.manager.notification.UpdateNotifications
@@ -70,6 +71,7 @@ val managerModule = module {
     singleOf(::LocalApkSources)
     singleOf(::DownloadedApkFinder)
     singleOf(::SavedPatchConfiguration)
+    singleOf(::SelectionCopies)
     singleOf(::RunPlanner)
     singleOf(::HomeAppButtonPreferences)
     singleOf(::SourceCategoryStore)

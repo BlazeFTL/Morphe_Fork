@@ -9,6 +9,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityManager
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import app.morphe.manager.ManagerApplication
 import app.morphe.manager.util.AppCoroutineScope
@@ -54,11 +55,19 @@ class UserMessages(
         }
     }
 
-    fun show(text: String, long: Boolean = false, action: MessageAction? = null) =
+    fun show(text: String, long: Boolean = false, action: MessageAction? = null): MessageHandle =
         post(Message({ text }, long, action))
 
-    fun show(@StringRes text: Int, vararg args: Any?, long: Boolean = false, action: MessageAction? = null) =
-        post(Message({ it.getString(text, *args) }, long, action))
+    fun show(
+        @StringRes text: Int,
+        vararg args: Any?,
+        long: Boolean = false,
+        action: MessageAction? = null
+    ): MessageHandle = post(Message({ it.getString(text, *args) }, long, action))
+
+    /** Shows [text] in the form [count] calls for, which is its only argument. */
+    fun showCount(@PluralsRes text: Int, count: Int, action: MessageAction? = null): MessageHandle =
+        post(Message({ it.resources.getQuantityString(text, count, count.toString()) }, long = false, action = action))
 
     /**
      * Shows [text] only while a Morphe screen is in focus, for work that also runs without one: an
@@ -69,11 +78,8 @@ class UserMessages(
     }
 
     /** Shows [text] until the returned handle takes it down, for work whose end is not known up front. */
-    fun showUntilDismissed(@StringRes text: Int): MessageHandle {
-        val closed = CompletableDeferred<Unit>()
-        post(Message({ it.getString(text) }, long = true, closed = closed, untilClosed = true))
-        return MessageHandle(closed)
-    }
+    fun showUntilDismissed(@StringRes text: Int): MessageHandle =
+        post(Message({ it.getString(text) }, long = true, untilClosed = true))
 
     /** [action], confirming itself with [done], the feedback every selection gives. */
     fun confirming(done: String, action: () -> Unit): () -> Unit = {
@@ -81,8 +87,9 @@ class UserMessages(
         action()
     }
 
-    private fun post(message: Message) {
+    private fun post(message: Message): MessageHandle {
         incoming.trySend(message)
+        return MessageHandle(message.closed)
     }
 
     private suspend fun play(message: Message) {
@@ -149,7 +156,7 @@ private fun readableTimeout(base: Duration, accessibility: AccessibilityManager?
     ).milliseconds
 }
 
-/** Takes down a message shown by [UserMessages.showUntilDismissed], wherever it has got to. */
+/** Takes down a message shown by [UserMessages], wherever it has got to. */
 class MessageHandle internal constructor(private val closed: CompletableDeferred<Unit>) {
     fun dismiss() {
         closed.complete(Unit)

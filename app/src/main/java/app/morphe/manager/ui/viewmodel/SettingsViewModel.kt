@@ -10,9 +10,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,16 +30,17 @@ import app.morphe.manager.domain.repository.PatchSelectionRepository
 import app.morphe.manager.domain.repository.SelectionSetRepository
 import app.morphe.manager.domain.repository.SelectionSetSummary
 import app.morphe.manager.domain.repository.displayedOptionValues
-import app.morphe.manager.domain.selection.CopySelectionCandidate
+import app.morphe.manager.domain.selection.SelectionCopy
 import app.morphe.manager.patcher.runtime.jvm.JvmInstallation
 import app.morphe.manager.network.api.AccessTokens
+import app.morphe.manager.notification.MessageAction
 import app.morphe.manager.notification.UpdateNotificationDelivery
-import app.morphe.manager.patcher.patch.PatchInfo
-import app.morphe.manager.ui.model.CopyTarget
+import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.ui.model.SavedSelection
 import app.morphe.manager.ui.model.SourcePatchEntries
 import app.morphe.manager.ui.model.patchEntries
 import app.morphe.manager.util.ApkDownloadHelperContract
+import app.morphe.manager.util.AppCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -90,8 +88,8 @@ class SettingsViewModel(
     private val appContext: Context,
     private val updateDelivery: UpdateNotificationDelivery,
     jvmInstallation: JvmInstallation,
-    /** State behind the copy panel, see [openCopy], and behind renaming and deleting sets. */
-    val selectionPanel: SelectionPanelController
+    private val messages: UserMessages,
+    private val appScope: AppCoroutineScope
 ) : ViewModel() {
     /** Whether this device can patch in the embedded JVM at all. */
     val jvmRuntimeAvailable = jvmInstallation.isAvailable
@@ -347,12 +345,15 @@ class SettingsViewModel(
             }
             .flowOn(Dispatchers.IO)
 
-    fun deleteSet(set: SelectionSetSummary) {
-        selectionPanel.deleteSet(viewModelScope, set)
+    fun deleteSet(set: SelectionSetSummary) = viewModelScope.launch {
+        setRepository.delete(set.uid)
+        messages.show(R.string.selection_set_deleted, set.name)
     }
 
-    fun renameSet(set: SelectionSetSummary, name: String) {
-        selectionPanel.renameSet(viewModelScope, set, name)
+    /** Names [set] [name], in place of any other set of its app under that name. */
+    fun renameSet(set: SelectionSetSummary, name: String) = viewModelScope.launch {
+        setRepository.rename(set, name)
+        messages.show(R.string.selection_set_renamed, name)
     }
 
     /** Bundle uid → bundle name */
@@ -432,8 +433,9 @@ class SettingsViewModel(
         val keys = (patchList + rawOptions.keys).distinct()
         if (keys.isEmpty()) return null
         val selected = patchList.toSet()
-        val patchInfos = targetBundlePatchInfos(packageName, bundleUid)
-        val source = patchBundleRepository.awaitSnapshot().sources.find { it.uid == bundleUid }
+        val snapshot = patchBundleRepository.awaitSnapshot()
+        val patchInfos = snapshot.patchesFor(packageName, bundleUid)
+        val source = snapshot.sources.find { it.uid == bundleUid }
         return SourcePatchEntries(
             uid = bundleUid,
             name = source?.name
@@ -448,56 +450,23 @@ class SettingsViewModel(
         )
     }
 
-    /** What the open [selectionPanel] copies into, see [openCopy]. */
-    var copyTarget by mutableStateOf<CopyTarget?>(null)
-        private set
+    /** Replaces the saved selection [copy] goes into, and its options, with what the copy brings. */
+    fun copySelection(copy: SelectionCopy) = viewModelScope.launch {
+        val key = copy.into.configurationKey
+        val uid = copy.into.bundleUid
+        val formerPatches = selectionRepository.exportForPackageAndBundle(key, uid)
+        val formerOptions = optionsRepository.exportOptionsForBundle(key, uid)
+        selectionRepository.importForPackageAndBundle(key, uid, copy.patches.toList())
+        // Written even when empty, which clears the former options along with the selection
+        optionsRepository.saveOptions(key, mapOf(uid to copy.options))
 
-    /** Opens the panel [target] is copied into from, with what it can copy loading. */
-    fun openCopy(target: CopyTarget) = viewModelScope.launch {
-        copyTarget = target
-        val targetPatchNames = withContext(Dispatchers.IO) {
-            targetBundlePatchNames(target.packageName, target.bundleUid)
+        val undo = MessageAction(R.string.undo) {
+            // The message can outlive the page, which ends the scope of this model
+            appScope.launch {
+                selectionRepository.importForPackageAndBundle(key, uid, formerPatches)
+                optionsRepository.importOptionsForBundle(key, uid, formerOptions)
+            }
         }
-        selectionPanel.open()
-        selectionPanel.loadCandidates(viewModelScope, target.packageName, target.bundleUid, targetPatchNames)
-    }
-
-    /**
-     * Replace the target's saved selection (and matching options) with what [candidate] holds of
-     * it. Entries the target bundle no longer defines are dropped.
-     */
-    fun copySelectionFromBundle(
-        target: CopyTarget,
-        candidate: CopySelectionCandidate
-    ) = viewModelScope.launch {
-        val targetPatches = withContext(Dispatchers.IO) {
-            targetBundlePatchInfos(target.packageName, target.bundleUid)
-        }
-        val copied = selectionPanel.resolveCopy(candidate, targetPatches) ?: return@launch
-        if (copied.patches.isEmpty()) return@launch
-
-        withContext(Dispatchers.IO) {
-            selectionRepository.importForPackageAndBundle(
-                packageName = target.packageName,
-                bundleUid = target.bundleUid,
-                patches = copied.patches.toList()
-            )
-            // Written even when empty, which clears the target's old options along with its selection
-            optionsRepository.saveOptions(target.packageName, mapOf(target.bundleUid to copied.options))
-        }
-        selectionPanel.copied(copied.patches.size)
-        selectionPanel.close()
-    }
-
-    private suspend fun targetBundlePatchNames(packageName: String, bundleUid: Int): Set<String> =
-        targetBundlePatchInfos(packageName, bundleUid).keys
-
-    /**
-     * Patches the bundle offers for [packageName], keyed the way selections are stored.
-     * Scoped to the app because that is where duplicate names get their suffix.
-     */
-    private suspend fun targetBundlePatchInfos(packageName: String, bundleUid: Int): Map<String, PatchInfo> {
-        val info = patchBundleRepository.awaitSnapshot().info[bundleUid] ?: return emptyMap()
-        return info.forPackage(packageName, null).patches.associateBy { it.name }
+        messages.showCount(R.plurals.expert_mode_copy_from_bundle_done, copy.patches.size, undo)
     }
 }

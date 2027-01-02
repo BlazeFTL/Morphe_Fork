@@ -45,24 +45,20 @@ class AppliedPatchesViewModel(
         installedApp: InstalledApp,
         sources: PatchBundleRepository.SourcesSnapshot
     ): List<SourcePatchEntries> = installedApp.appliedBundles(sources, app.resources).map { [uid, bundle] ->
-        val applied = installedApp.appliedPatches[uid].orEmpty()
-        // Scoped to the app the patches were picked for, so keys match what was stored
-        val patches = sources.info[uid]?.forPackage(installedApp.originalPackageName, null)?.patches.orEmpty()
-            .filter { it.name in applied }
-            .sortedBy { it.name }
-        val displayNames = patches.associate { it.name to it.displayName }
-        // Listed under the names they were stored by
-        val missingNames = applied.filterNot(displayNames::containsKey).sorted()
+        // Read for the app the patches were picked for, so keys match what was stored
+        val offered = sources.patchesFor(installedApp.originalPackageName, uid)
+        // What the source no longer has goes last, listed under the names it was stored by
+        val [known, missing] = installedApp.appliedPatches[uid].orEmpty().sorted().partition { it in offered }
         SourcePatchEntries(
             uid = uid,
             name = bundle.title,
             version = bundle.version,
             // Options are stored under the selection key, which is suffixed on duplicate names
             entries = patchEntries(
-                keys = patches.map { it.name } + missingNames,
+                keys = known + missing,
                 options = optionsRepository.getDisplayedOptions(installedApp.originalPackageName, uid),
-                displayName = displayNames::get,
-                dimmed = missingNames.toSet()::contains
+                displayName = { offered[it]?.displayName },
+                dimmed = { it !in offered }
             )
         )
     }

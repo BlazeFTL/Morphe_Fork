@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -47,6 +49,9 @@ private val MenuItemShape = RoundedCornerShape(Defaults.CornerLarge - MenuItemIn
 // Material leaves out the vertical room, which an entry breaking into lines at a large font needs
 private val MenuItemPadding = PaddingValues(horizontal = Defaults.SpaceMedium, vertical = Defaults.SpaceSmall)
 internal val MenuShadowElevation = 6.dp
+
+/** Width Material holds the entries of a menu to. */
+private val MenuMaxWidth = 280.dp
 
 /** Card color of the app's surfaces, which a menu takes so it reads as one of them. */
 @Composable
@@ -134,25 +139,7 @@ fun AppDropdownMenuItem(
     val interactionSource = remember { MutableInteractionSource() }
 
     DropdownMenuItem(
-        text = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(Defaults.SpaceLarge),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(text = text, style = MaterialTheme.typography.bodyLarge)
-                if (value != null) {
-                    Text(
-                        text = value,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.End,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-        },
+        text = { Text(text = text, style = MaterialTheme.typography.bodyLarge) },
         onClick = onClick,
         modifier = modifier
             .padding(horizontal = MenuItemInset)
@@ -160,8 +147,20 @@ fun AppDropdownMenuItem(
             .background(if (selected) accent.copy(alpha = AccentAlpha.STEP) else Color.Transparent)
             .semantics { this.selected = selected },
         leadingIcon = leadingIcon?.let { icon -> { Icon(icon, contentDescription = null) } },
-        trailingIcon = trailing ?: if (selected) {
-            { Icon(MaterialSymbols.Rounded.Check, contentDescription = null) }
+        trailingIcon = if (value != null || trailing != null || selected) {
+            {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(Defaults.SpaceMedium),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (value != null) MenuItemValue(value, enabled)
+                    if (trailing != null) {
+                        trailing()
+                    } else if (selected) {
+                        Icon(MaterialSymbols.Rounded.Check, contentDescription = null)
+                    }
+                }
+            }
         } else null,
         enabled = enabled,
         contentPadding = MenuItemPadding,
@@ -173,6 +172,37 @@ fun AppDropdownMenuItem(
         )
     )
 }
+
+/** What an entry stands at, in the room left at its end. */
+@Composable
+private fun MenuItemValue(text: String, enabled: Boolean) = Text(
+    text = text,
+    style = MaterialTheme.typography.bodyMedium,
+    color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current,
+    textAlign = TextAlign.End,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    // Half the width a menu reaches at most, so a long value never squeezes out the entry's own text
+    modifier = Modifier.widthIn(max = MenuMaxWidth / 2)
+)
+
+/** Says what the entries of an [AppDropdownMenu] under it act on, where that differs within one menu. */
+@Composable
+fun MenuCaption(text: String) = Text(
+    text = text,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+    modifier = Modifier
+        // Held to the width of the entries, which a long name would otherwise stretch the menu past
+        .widthIn(max = MenuMaxWidth)
+        .padding(
+            horizontal = MenuItemInset + Defaults.SpaceMedium,
+            vertical = Defaults.SpaceExtraSmall
+        )
+        .semantics { heading() }
+)
 
 /** Sets entries of an [AppDropdownMenu] apart from those above them. */
 @Composable

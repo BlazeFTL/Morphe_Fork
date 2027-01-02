@@ -239,14 +239,14 @@ class SavedPatchConfiguration(
     }
 
     /**
-     * What [bundles] changed since the selection under [configurationKey] was saved. Nothing when
-     * nothing was saved for them, so a first run tells no patch apart as new.
+     * What [bundles] changed since the selection under [configurationKey] was saved. Null when
+     * nothing was saved for them, which tells a first run apart.
      */
     suspend fun changes(
         configurationKey: String,
         bundles: List<PatchBundleInfo.Scoped>,
         allowIncompatible: Boolean
-    ): PatchChanges = read(configurationKey, bundles)?.changes(bundles, allowIncompatible) ?: PatchChanges()
+    ): PatchChanges? = read(configurationKey, bundles)?.changes(bundles, allowIncompatible)
 
     /** What is saved for a set of sources: the selection, what of it they still carry, and their snapshots. */
     private class Read(
