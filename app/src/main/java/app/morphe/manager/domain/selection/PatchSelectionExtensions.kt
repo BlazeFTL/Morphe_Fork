@@ -239,6 +239,17 @@ object PatchSelectionUtils {
             )
         } == true
 
+    /** The patches of [selection] that [options] leave without a required value, which patching stops at. */
+    fun List<PatchBundleInfo.Scoped>.patchesMissingOptions(
+        selection: PatchSelection,
+        options: Options
+    ): PatchSelection = associate { bundle ->
+        val selected = selection[bundle.uid].orEmpty()
+        bundle.uid to bundle.patches
+            .filter { it.name in selected && it.hasMissingRequiredOptions(options[bundle.uid]?.get(it.name)) }
+            .mapTo(mutableSetOf()) { it.name }
+    }.filterValues { it.isNotEmpty() }
+
     /**
      * Merge [bundleOptions] into the entry of [bundleUid], replacing whole patches rather than
      * individual keys, so a patch it does not mention keeps the values it already had.
@@ -320,16 +331,6 @@ object PatchSelectionUtils {
 
             if (validOptions.isEmpty()) null else bundleUid to validOptions
         }.toMap()
-    }
-
-    /**
-     * This selection with its bundles in the order of [sourceUids], the one the user arranged them
-     * in. On its own it keeps the order the bundles were ticked in or the database returned them.
-     * Bundles without a source anymore go last.
-     */
-    fun PatchSelection.inSourceOrder(sourceUids: List<Int>): PatchSelection {
-        val positions = sourceUids.withIndex().associate { [index, uid] -> uid to index }
-        return entries.sortedBy { [uid, _] -> positions[uid] ?: Int.MAX_VALUE }.associate { it.toPair() }
     }
 
     /** True when the run draws patches from more than one bundle. */

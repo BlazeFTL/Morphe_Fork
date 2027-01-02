@@ -74,25 +74,37 @@ fun RenameWarningDialog(
  *
  * The run is held rather than quietly narrowed, because which patches an app was built with is
  * the whole point of a saved selection.
+ *
+ * @param onContinue Goes on without them, null where no other patch is left.
  */
 @Composable
 fun MissingPatchesDialog(
     patchNames: List<String>,
-    onContinue: () -> Unit,
+    onContinue: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     AppDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.patcher_missing_patches_title),
-        description = stringResource(R.string.patcher_missing_patches_description),
+        description = stringResource(
+            if (onContinue == null) {
+                R.string.patcher_missing_patches_none_left
+            } else {
+                R.string.patcher_missing_patches_description
+            }
+        ),
         dismissOnTapBeside = false,
         footer = {
-            AppButtonRow(
-                primaryText = stringResource(R.string.continue_),
-                onPrimaryClick = onContinue,
-                secondaryText = stringResource(android.R.string.cancel),
-                onSecondaryClick = onDismiss
-            )
+            if (onContinue == null) {
+                DismissFooter(onDismiss)
+            } else {
+                AppButtonRow(
+                    primaryText = stringResource(R.string.continue_),
+                    onPrimaryClick = onContinue,
+                    secondaryText = stringResource(android.R.string.cancel),
+                    onSecondaryClick = onDismiss
+                )
+            }
         }
     ) {
         InfoPanel {

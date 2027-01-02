@@ -119,6 +119,7 @@ private fun ApkProblem.status(): String = stringResource(
         is ApkProblem.WrongPackage -> R.string.home_dialog_wrong_package_title
         is ApkProblem.SplitArchive -> R.string.home_split_apk_warning_title
         is ApkProblem.ForeignAbi -> R.string.home_foreign_abi_warning_title
+        is ApkProblem.NewerAndroid -> R.string.home_newer_android_warning_title
         is ApkProblem.InvalidSignature -> R.string.home_invalid_signature_title
         is ApkProblem.UnsupportedVersion -> {
             if (isExperimental) R.string.home_dialog_unsupported_version_experimental_label
@@ -148,6 +149,12 @@ private fun ApkProblem.message(appName: String): CharSequence = when (this) {
         R.string.home_foreign_abi_warning_message,
         apkAbis.joinToString(),
         deviceAbis.joinToString()
+    )
+
+    is ApkProblem.NewerAndroid -> htmlStringResource(
+        R.string.home_newer_android_warning_message,
+        minSdk.androidVersionName(),
+        deviceSdk.androidVersionName()
     )
 
     is ApkProblem.InvalidSignature -> htmlStringResource(
@@ -201,6 +208,7 @@ private fun ApkProblem.details(packageName: String): (@Composable () -> Unit)? =
     is ApkProblem.NoCompatibleVersions,
     is ApkProblem.SplitArchive,
     is ApkProblem.ForeignAbi,
+    is ApkProblem.NewerAndroid,
     is ApkProblem.ExperimentalVersion -> null
 }
 

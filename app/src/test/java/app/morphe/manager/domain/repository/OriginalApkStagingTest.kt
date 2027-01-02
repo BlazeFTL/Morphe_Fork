@@ -86,7 +86,7 @@ class OriginalApkStagingTest {
     fun `temporary input moves the file into place and leaves no file at its old path`() {
         val temporarySource = dir.resolve("temporary.apk").apply { writeText("temporary archive") }
 
-        retainOriginalApk(temporarySource, target, moveSource = true)
+        retainApk(temporarySource, target, moveSource = true)
 
         assertEquals("temporary archive", target.readText())
         assertFalse(temporarySource.exists())
@@ -97,7 +97,7 @@ class OriginalApkStagingTest {
     fun `non-temporary input copies through staging and preserves the source file intact`() {
         val persistentSource = dir.resolve("user_picked.apk").apply { writeText("persistent archive") }
 
-        retainOriginalApk(persistentSource, target, moveSource = false)
+        retainApk(persistentSource, target, moveSource = false)
 
         assertEquals("persistent archive", target.readText())
         assertTrue(persistentSource.exists())
@@ -109,7 +109,7 @@ class OriginalApkStagingTest {
     fun `retention does nothing when source is already at target path`() {
         target.writeText("existing archive")
 
-        retainOriginalApk(target, target, moveSource = true)
+        retainApk(target, target, moveSource = true)
 
         assertEquals("existing archive", target.readText())
         assertTrue(stagedCopies().isEmpty())

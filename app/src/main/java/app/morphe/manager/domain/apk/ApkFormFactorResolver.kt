@@ -38,14 +38,6 @@ object ApkFormFactorResolver {
         }
     }
 
-    /** Form factor of the APK [selectedApp] will be patched from. */
-    suspend fun resolve(selectedApp: SelectedApp, pm: PM): FormFactor? = when (selectedApp) {
-        is SelectedApp.Local -> resolve(selectedApp.file)
-        is SelectedApp.Installed -> withContext(Dispatchers.IO) {
-            pm.getPackageInfo(selectedApp.packageName)?.applicationInfo?.sourceDir
-        }?.let { resolve(File(it)) }
-    }
-
     /** Form factor of a single APK or split archive, or of the base APK of an installed app. */
     suspend fun resolve(file: File): FormFactor? = withContext(Dispatchers.IO) {
         try {

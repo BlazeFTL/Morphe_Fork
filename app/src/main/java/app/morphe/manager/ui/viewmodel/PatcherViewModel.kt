@@ -11,15 +11,11 @@
 package app.morphe.manager.ui.viewmodel
 
 import android.app.Application
-import android.content.Intent
-import android.content.pm.PackageInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelUuid
 import android.os.PowerManager
 import android.util.Log
-import androidx.activity.result.ActivityResult
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.autoSaver
@@ -34,41 +30,29 @@ import app.morphe.manager.R
 import app.morphe.manager.data.platform.Filesystem
 import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.domain.apk.ApkArchitectureResolver
-import app.morphe.manager.domain.apk.ApkExportData
 import app.morphe.manager.domain.apk.ApkFormFactorResolver
-import app.morphe.manager.domain.apk.ExportNameFormatter
 import app.morphe.manager.domain.apk.PM
-import app.morphe.manager.domain.apk.SelectedApp
-import app.morphe.manager.domain.apk.exportData
-import app.morphe.manager.domain.apk.exportFileName
 import app.morphe.manager.domain.installer.InstallerManager
 import app.morphe.manager.domain.links.AppLinksManager
 import app.morphe.manager.domain.links.AppLinksStatus
 import app.morphe.manager.domain.manager.PatchOptionsPreferencesManager
 import app.morphe.manager.domain.manager.PreferencesManager
-import app.morphe.manager.domain.repository.*
-import app.morphe.manager.domain.selection.PatchSelectionUtils.inSourceOrder
+import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.selection.PatchSelectionUtils.restrictTo
-import app.morphe.manager.domain.selection.PatchSelectionUtils.validatePatchOptions
+import app.morphe.manager.domain.selection.PatchSelectionUtils.validatePatchSelection
+import app.morphe.manager.domain.selection.PatchedBuild
+import app.morphe.manager.domain.selection.RecordedRun
 import app.morphe.manager.domain.selection.RenameWarning
-import app.morphe.manager.domain.selection.SavedPatchConfiguration
-import app.morphe.manager.domain.selection.builtConfigurationKey
-import app.morphe.manager.domain.selection.configurationKey
-import app.morphe.manager.domain.selection.declaresPackageName
-import app.morphe.manager.domain.selection.patchDeclaresPackageName
-import app.morphe.manager.domain.selection.producesClone
+import app.morphe.manager.domain.selection.RunRecorder
+import app.morphe.manager.domain.selection.toRunSource
 import app.morphe.manager.domain.worker.PatcherWorker
 import app.morphe.manager.domain.worker.WorkerRepository
 import app.morphe.manager.notification.OngoingContent
 import app.morphe.manager.notification.UpdateNotificationDelivery
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.patcher.patch.PatchBundleInfo
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.otherBuildPatchesByUid
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchNamesByUid
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchesByName
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchesLeftOutByUid
 import app.morphe.manager.patcher.patch.PatchLockState
-import app.morphe.manager.patcher.patch.PatchSourceRef
 import app.morphe.manager.patcher.patch.PathValidationResult
 import app.morphe.manager.patcher.patch.installerTypeFor
 import app.morphe.manager.patcher.patch.validateOptionPaths
@@ -78,7 +62,6 @@ import app.morphe.manager.patcher.progress.PatchRunProgress
 import app.morphe.manager.patcher.progress.PatchRunReport
 import app.morphe.manager.patcher.progress.State
 import app.morphe.manager.patcher.progress.Step
-import app.morphe.manager.patcher.progress.StepProgressProvider
 import app.morphe.manager.patcher.progress.toLogText
 import app.morphe.manager.service.ForegroundWork
 import app.morphe.manager.ui.model.*
@@ -95,7 +78,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
+import kotlinx.serialization.json.Json
 import java.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -125,43 +108,21 @@ class PatcherViewModel(
     private val pm: PM,
     private val workerRepository: WorkerRepository,
     private val patchBundleRepository: PatchBundleRepository,
-    private val savedConfiguration: SavedPatchConfiguration,
-    private val installedAppRepository: InstalledAppRepository,
+    private val recorder: RunRecorder,
     private val prefs: PreferencesManager,
     private val patchOptionsPrefs: PatchOptionsPreferencesManager,
-    private val originalApkRepository: OriginalApkRepository,
     private val installerManager: InstallerManager,
     private val appLinksManager: AppLinksManager,
     private val foregroundWork: ForegroundWork,
     updateDelivery: UpdateNotificationDelivery,
     private val savedStateHandle: SavedStateHandle
-) : ViewModel(), StepProgressProvider {
-
-    private val saveOriginalApkMutex = Mutex()
-
-    var exportMetadata by mutableStateOf<ApkExportData?>(null)
-        private set
-
+) : ViewModel() {
     /**
-     * The APK this run built, read once it is written. A patch may give it a name, icon or
-     * package of its own, so the result is named by it rather than by the app the run started from.
+     * The APK this run built, set once it is kept. A patch may give it a name, icon or package of
+     * its own, so the result is named by it rather than by the app the run started from.
      */
-    var patchedPackageInfo by mutableStateOf<PackageInfo?>(null)
+    var build by mutableStateOf<PatchedBuild?>(null)
         private set
-
-    /** Formatted export file name derived from [exportMetadata]. */
-    val exportFileName: String by derivedStateOf {
-        val data = exportMetadata ?: ApkExportData(
-            appName = packageName,
-            packageName = packageName,
-            appVersion = version ?: UNSPECIFIED_VERSION
-        )
-        ExportNameFormatter.format(data)
-    }
-    private var appliedSelection: PatchSelection = input.selectedPatches.mapValues { it.value.toSet() }
-    private var appliedOptions: Options = input.options
-    private val patchedFromInstalledDevice: Boolean
-        get() = (selectedApp as? SelectedApp.Local)?.fromInstalledDevice == true
 
     /**
      * The conflict the install has stopped at, where that is with the installed app this run was
@@ -171,18 +132,9 @@ class PatcherViewModel(
      */
     val expectedConflict: InstallState.Conflict?
         get() = (installer.installState as? InstallState.Conflict)?.takeIf {
-            patchedFromInstalledDevice && !usingMountInstall && it.canUninstall &&
+            selectedApp.fromInstalledDevice && !usingMountInstall && it.canUninstall &&
                     it.permissionHolders.isEmpty() && it.reason == InstallConflictReason.DIFFERENT_KEY
         }
-
-    private var currentActivityRequest: Pair<CompletableDeferred<Boolean>, String>? by mutableStateOf(
-        null
-    )
-    val activityPromptDialog by derivedStateOf { currentActivityRequest?.second }
-
-    private var launchedActivity: CompletableDeferred<ActivityResult>? = null
-    private val launchActivityChannel = Channel<Intent>()
-    val launchActivityFlow = launchActivityChannel.receiveAsFlow()
 
     private val _patchingFailedChannel = Channel<Unit>(Channel.CONFLATED)
 
@@ -209,12 +161,6 @@ class PatcherViewModel(
     val packageName = selectedApp.packageName
     val version = selectedApp.version
 
-    // Read once at most, by the preflight check that comes first while a temporary input still
-    // exists, as it is gone by the time the finished run asks again
-    private val apkFormFactor = viewModelScope.async(start = CoroutineStart.LAZY) {
-        ApkFormFactorResolver.resolve(selectedApp, pm)
-    }
-
     /** Whether the build is mounted over the stock app rather than installed. */
     val usingMountInstall = input.useMount
 
@@ -223,66 +169,43 @@ class PatcherViewModel(
      * on that install after all. The name a patch builds under exists only once it has run, so
      * the output is the only place it can be read.
      */
-    private suspend fun renameWarning(): RenameWarning? = withContext(Dispatchers.IO) {
+    private suspend fun renameWarning(): RenameWarning? {
         val target = input.targetPackageName ?: packageName
-        val result = patchedApp()?.packageName ?: return@withContext null
-        if (result == target) return@withContext null
-
+        val built = build?.exportData ?: return null
         // Patches rename an app for reasons of their own, and a build the user never asked to
         // clone is still the app's only install however it ended up named
-        if (!producedClone(result)) return@withContext null
+        if (built.packageName == target || !built.isClone) return null
 
-        RenameWarning(
+        return RenameWarning(
             targetPackageName = target,
-            resultPackageName = result,
+            resultPackageName = built.packageName,
             // Asked of the device rather than the manager's records: what gets overwritten is
             // whatever holds the name, tracked here or not
-            replacesExisting = pm.getPackageInfo(result) != null
+            replacesExisting = withContext(Dispatchers.IO) { pm.getPackageInfo(built.packageName) != null }
         )
     }
 
-    // Read once, by the preflight check: the run patches with the sources as they were then, and
-    // a source updated while it runs must not change what it is recorded with. Not a deferred of
-    // viewModelScope, as an install that outlives the screen may be the first to ask
-    private var runBundles: Map<Int, PatchBundleInfo.Scoped>? = null
-    private val runBundlesLock = Mutex()
+    // Read once, by the preflight check, while a temporary input is still there to tell the build of
+    // the app. The patches the run leaves out are named by them too
+    private var scopedBundles: List<PatchBundleInfo.Scoped>? = null
+    private val scopedBundlesLock = Mutex()
 
-    /** The sources this run drew from, scoped to the app it started from. */
-    private suspend fun scopedBundles(): Map<Int, PatchBundleInfo.Scoped> = runBundlesLock.withLock {
-        runBundles ?: patchBundleRepository.scopedBundleInfo(
-            packageName,
-            input.selectedApp.version,
-            input.selectedApp.versionCode
-        ) { apkFormFactor.await() }.associateBy { it.uid }.also { runBundles = it }
-    }
-
-    /**
-     * Whether this run built a clone rather than the app's own install, judged the same way here
-     * and where the result is recorded so the warning cannot contradict what gets stored.
-     */
-    private fun producedClone(
-        resultPackageName: String,
-        selection: PatchSelection,
-        bundles: Map<Int, PatchBundleInfo.Scoped>
-    ) = producesClone(
-        originalPackageName = packageName,
-        resultPackageName = resultPackageName,
-        selection = selection,
-        declaresPackageName = bundles.values::patchDeclaresPackageName
-    )
-
-    /** [producedClone] with the selection this run was built with. */
-    private suspend fun producedClone(resultPackageName: String): Boolean {
-        val bundles = scopedBundles()
-        return producedClone(resultPackageName, sanitizeSelection(appliedSelection, bundles), bundles)
+    /** The sources as they were when the run started, scoped to the app it started from. */
+    private suspend fun scopedBundles(): List<PatchBundleInfo.Scoped> = scopedBundlesLock.withLock {
+        scopedBundles ?: patchBundleRepository.scopedBundleInfo(
+            packageName, version, selectedApp.versionCode
+        ) { ApkFormFactorResolver.resolve(selectedApp.file) }.also { scopedBundles = it }
     }
 
     /**
      * Non-null when the saved selection names patches no enabled source offers anymore, which
      * the run is held on until the user says whether to go ahead without them.
+     *
+     * @param leavesNone Whether no other patch is left to go ahead with.
      */
     data class MissingPatchWarningState(
-        val patchNames: List<String>
+        val patchNames: List<String>,
+        val leavesNone: Boolean
     )
     var missingPatchWarning by mutableStateOf<MissingPatchWarningState?>(null)
         private set
@@ -320,7 +243,7 @@ class PatcherViewModel(
     fun clearInaccessibleOptionPaths() {
         val failures = inaccessibleOptionPaths.orEmpty()
         inaccessibleOptionPaths = null
-        appliedOptions = appliedOptions.withoutFailingPaths(failures)
+        run = run.copy(options = run.options.withoutFailingPaths(failures))
 
         viewModelScope.launch {
             // Options simple mode keeps in its settings would hand the same paths to its next run
@@ -333,13 +256,6 @@ class PatcherViewModel(
             runPreflightCheck()
         }
     }
-
-    /**
-     * Set when a bundle requires a newer morphe-patcher than the one bundled in this version of
-     * Morphe, which leaves nothing to run. The page that says so takes the place of the run's.
-     */
-    var managerOutdated by mutableStateOf<Screen.ManagerOutdated?>(null)
-        private set
 
     /**
      * Called when the user acknowledges the storage permission warning and chooses
@@ -374,14 +290,14 @@ class PatcherViewModel(
      * install here may take and still not start. Null for every other build.
      *
      * The APK is read only for an app the sources give a build for another device, which spares
-     * nearly every run. The output is read rather than the input, which a temporary run has
+     * nearly every run. What was built is read rather than the input, which a temporary run has
      * deleted by now.
      */
     private suspend fun resolveForeignFormFactor(): FormFactor? {
         val device = pm.deviceFormFactor()
         val declared = patchBundleRepository.awaitSnapshot().appMetadata[packageName]?.formFactors.orEmpty()
         if (declared.none { it.isForeignTo(device) }) return null
-        return ApkFormFactorResolver.resolve(outputFile)?.takeIf { it.isForeignTo(device) }
+        return ApkFormFactorResolver.resolve(builtFile)?.takeIf { it.isForeignTo(device) }
     }
 
     // A phone build runs on the other devices well enough to install, so only the reverse counts
@@ -396,12 +312,12 @@ class PatcherViewModel(
         // Kept once resolved, because the input a temporary APK was read from is gone by the time
         // the install target changes and the list is asked for again
         val architecture = apkArchitecture
-            ?: ApkArchitectureResolver.resolve(selectedApp, pm).also { apkArchitecture = it }
+            ?: ApkArchitectureResolver.resolve(selectedApp.file).also { apkArchitecture = it }
 
-        return scopedBundles().values
+        return scopedBundles()
             .asSequence()
             .flatMap { bundle ->
-                val selected = appliedSelection[bundle.uid].orEmpty()
+                val selected = run.selection[bundle.uid].orEmpty()
                 bundle.patches.filter { it.name !in selected }
             }
             .filter { it.lockState(installerType, architecture) is PatchLockState.LockedOff }
@@ -409,24 +325,6 @@ class PatcherViewModel(
             .distinct()
             .sorted()
             .toList()
-    }
-
-    private suspend fun collectSelectedBundleMetadata(): List<PatchSourceRef> {
-        val snapshot = patchBundleRepository.awaitSnapshot()
-        val globalBundles = snapshot.enabledInfo
-        val scopedBundles = scopedBundles()
-        val sanitizedSelection = sanitizeSelection(appliedSelection, scopedBundles)
-        val displayNames = snapshot.sources.associate { it.uid to it.displayTitle }
-
-        return sanitizedSelection.inSourceOrder(displayNames.keys.toList()).keys.mapNotNull { uid ->
-            val name = (displayNames[uid] ?: scopedBundles[uid]?.name ?: globalBundles[uid]?.name)
-                ?.takeIf { it.isNotBlank() }
-                ?: return@mapNotNull null
-            PatchSourceRef(
-                name = name,
-                version = globalBundles[uid]?.version?.takeIf { it.isNotBlank() }
-            )
-        }.distinctBy { it.name }
     }
 
     /** The page on why [failure] came about, opened as soon as patching fails and from a failed install. */
@@ -440,49 +338,21 @@ class PatcherViewModel(
 
     /** Collects the app and bundle metadata the error is reported with. */
     private suspend fun buildErrorInfo(): PatcherErrorInfo {
-        // Read from what the run started with, since a failed run leaves no output APK to name
+        // Read from what the run started with, since a failed run leaves no output APK to name. From
+        // the manifest, so a split archive is not unpacked for its base module
         val label = withContext(Dispatchers.IO) {
-            runCatching {
-                when (val selected = selectedApp) {
-                    // Read from the manifest, so a split archive is not unpacked for its base module
-                    is SelectedApp.Local -> ApkManifest.of(selected.file, resolveLabel = true).label
-                    else -> pm.getPackageInfo(packageName)?.let { with(pm) { it.label() } }
-                }
-            }.getOrNull()
+            runCatching { ApkManifest.of(selectedApp.file, resolveLabel = true).label }.getOrNull()
         }
-        val bundles = collectSelectedBundleMetadata()
         return PatcherErrorInfo(
             // A temporary input is gone once its run has ended well, by when the build is named
-            appName = label ?: exportMetadata?.appName ?: packageName,
+            appName = label ?: build?.exportData?.appName ?: packageName,
             packageName = packageName,
-            appVersion = version ?: UNSPECIFIED_VERSION,
+            appVersion = version,
             patchCount = patchCount,
             failedPatch = failedPatch,
-            bundles = bundles,
+            bundles = run.patchSources,
             stripsNativeLibs = prefs.stripUnusedNativeLibs.get()
         )
-    }
-
-    /** [patchedPackageInfo], read from the APK the first time it is asked for. */
-    private suspend fun patchedApp(): PackageInfo? =
-        patchedPackageInfo ?: withContext(Dispatchers.IO) { pm.getPackageInfo(outputFile) }
-            ?.also { withContext(Dispatchers.Main) { patchedPackageInfo = it } }
-
-    private suspend fun ensureExportMetadata() {
-        if (exportMetadata != null) return
-        // Parsing the patched APK stalls a frame, and export reaches here from the main thread
-        val metadata = withContext(Dispatchers.IO) {
-            patchedApp()?.let { builtApp(it).exportData }
-        } ?: return
-        withContext(Dispatchers.Main) {
-            exportMetadata = metadata
-        }
-    }
-
-    /** [exportFileName] once the metadata it is built from has been read, for a name used at once. */
-    suspend fun resolvedExportFileName(): String {
-        ensureExportMetadata()
-        return exportFileName
     }
 
     private val tempDir = savedStateHandle.saveable(key = "tempDir") {
@@ -492,31 +362,32 @@ class PatcherViewModel(
         }
     }
 
-    private var _inputFile: File? = null
-    var inputFile: File?
-        get() = _inputFile
-        set(value) { _inputFile = value }
+    private val outputFile = tempDir.resolve("output.apk")
 
-    /**
-     * True when [inputFile] is owned by this VM and safe to drop after install.
-     */
-    val inputFileIsDisposable: Boolean
-        get() {
-            val file = inputFile ?: return false
-            // Files under originalApksDir back the repatch flow and outlive this VM.
-            val savedOriginalsRoot = fs.originalApksDir.absolutePath + File.separator
-            return !file.absolutePath.startsWith(savedOriginalsRoot) &&
-                    (selectedApp as? SelectedApp.Local)?.temporary == true
-        }
+    /** Where the APK this run built is by now. */
+    val builtFile get() = build?.file ?: outputFile
 
-    val outputFile = tempDir.resolve("output.apk")
-
-    // What the worker patches with, short of the patches the user agreed to go on without
-    private var runSelection by mutableStateOf(input.selectedPatches)
-
-    val patchCount get() = runSelection.values.sumOf { it.size }
+    /** What that APK is saved and shared as. */
+    val exportFileName get() = build?.exportFileName ?: "$packageName.apk"
 
     private val restoredProgress: Bundle? = savedStateHandle[KEY_PROGRESS]
+
+    // What the worker patches with and the run is recorded as. The checks before it leave out the
+    // patches the user agreed to go on without and add the sources as they are then
+    private var run by mutableStateOf(
+        restoredProgress?.restored<RecordedRun>(KEY_RUN)?.copy(options = input.options) ?: RecordedRun(
+            packageName = packageName,
+            appName = packageName,
+            version = version,
+            selection = input.selectedPatches,
+            options = input.options,
+            selectedByHand = input.selectedByHand,
+            sources = emptyList(),
+            useMount = input.useMount
+        )
+    )
+
+    val patchCount get() = run.selection.values.sumOf { it.size }
 
     /**
      * Step, log and progress state of this run. Shared with the patching screens through
@@ -527,7 +398,7 @@ class PatcherViewModel(
         context = app,
         scope = viewModelScope,
         totalPatches = patchCount,
-        splitStepActive = initialSplitRequirement(input.selectedApp),
+        splitStepActive = SplitArchive.isSplitArchive(selectedApp.file),
         restoredSteps = restoredProgress?.let {
             BundleCompat.getParcelableArrayList(it, KEY_STEPS, Step::class.java)
         },
@@ -578,11 +449,6 @@ class PatcherViewModel(
 
     private val succeeded = patcherSucceeded.filter { it == true }
 
-    /** The sources the app was patched from, named on the success screen. */
-    val patchSources: StateFlow<List<PatchSourceRef>> = succeeded
-        .map { collectSelectedBundleMetadata() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     /** [resolveForeignFormFactor], read once the patched APK is there. */
     val foreignFormFactor: StateFlow<FormFactor?> = succeeded
         .map { resolveForeignFormFactor() }
@@ -609,9 +475,6 @@ class PatcherViewModel(
         viewModelScope.launch { appLinksStatus = appLinksManager.getStatus(installedPackageName) }
     }
 
-    /** Patch sources collected during preflight, forwarded to the worker for logging. */
-    private var patchSourcesForLog: List<PatchSourceRef> = emptyList()
-
     /** True when the current patching step has been running for over a minute. */
     val showLongStepWarning: StateFlow<Boolean> = patchRun.showLongStepWarning
 
@@ -624,13 +487,15 @@ class PatcherViewModel(
         // The pipeline and the outcome survive process death, so a run that continued in the
         // worker while the UI was gone comes back exactly where it was left
         savedStateHandle.setSavedStateProvider(KEY_PROGRESS) {
-            val run = patchRun.state.value
+            val progress = patchRun.state.value
             Bundle().apply {
-                putParcelableArrayList(KEY_STEPS, ArrayList(run.steps))
-                putInt(KEY_COMPLETED_PATCHES, run.completedPatches)
-                putString(KEY_FAILED_PATCH, run.failedPatch)
+                putParcelableArrayList(KEY_STEPS, ArrayList(progress.steps))
+                putInt(KEY_COMPLETED_PATCHES, progress.completedPatches)
+                putString(KEY_FAILED_PATCH, progress.failedPatch)
                 putBoolean(KEY_SUCCESS_SCREEN, showSuccessScreen)
                 patcherSucceeded.value?.let { putBoolean(KEY_SUCCEEDED, it) }
+                putString(KEY_RUN, Json.encodeToString(run))
+                build?.let { putString(KEY_BUILD, Json.encodeToString(it)) }
             }
         }
 
@@ -656,7 +521,20 @@ class PatcherViewModel(
         patcherSucceeded.value = progress.getBoolean(KEY_SUCCEEDED)
         showSuccessScreen = progress.getBoolean(KEY_SUCCESS_SCREEN)
         isPatching = false
-        if (patcherSucceeded.value == true) viewModelScope.launch { patchedApp() }
+        build = progress.restored(KEY_BUILD)
+        // The name and icon a patch gave the app are in the APK alone
+        val apk = build?.file ?: return
+        viewModelScope.launch {
+            val packageInfo = withContext(Dispatchers.IO) { pm.getPackageInfo(apk) }
+            build = build?.copy(packageInfo = packageInfo)
+        }
+    }
+
+    /** What is stored under [key], or null where it is missing or the app was updated past it since. */
+    private inline fun <reified T> Bundle.restored(key: String): T? = getString(key)?.let { stored ->
+        runCatching { Json.decodeFromString<T>(stored) }
+            .onFailure { Log.w(PATCHER_LOG_TAG, "Failed to restore the $key of the run", it) }
+            .getOrNull()
     }
 
     /**
@@ -677,44 +555,25 @@ class PatcherViewModel(
     private suspend fun preflight(): Boolean {
         // Checked by name alone: a source that is gone, or one that dropped every patch picked
         // from it, is exactly the case a fallback to the picked names would hide
-        val scopedBundles = scopedBundles()
-        val missing = input.selectedPatches.mapValues { [uid, patches] ->
-            patches - scopedBundles[uid]?.patches?.mapTo(mutableSetOf()) { it.name }.orEmpty()
-        }.filterValues { it.isNotEmpty() }
-        if (missing.isNotEmpty()) {
-            if (!missingPatchesAccepted) {
-                missingPatchWarning = MissingPatchWarningState(
-                    patchNames = missing.values.flatten().distinct().sorted()
-                )
-                return false
-            }
-            runSelection = input.selectedPatches
-                .mapValues { [uid, patches] -> patches - missing[uid].orEmpty() }
-                .filterValues { it.isNotEmpty() }
-            patchRun.setTotalPatches(patchCount)
+        val bundles = scopedBundles()
+        val available = validatePatchSelection(input.selectedPatches, bundles.patchesByName())
+        val missing = input.selectedPatches.flatMap { [uid, patches] -> patches - available[uid].orEmpty() }
+        if (missing.isNotEmpty() && !missingPatchesAccepted) {
+            missingPatchWarning = MissingPatchWarningState(
+                patchNames = missing.distinct().sorted(),
+                leavesNone = available.isEmpty()
+            )
+            return false
         }
-
-        patchSourcesForLog = collectSelectedBundleMetadata()
-
-        // Check that all selected bundles are compatible with the patcher bundled in this
-        // version of the manager. If a bundle requires a newer patcher, block and ask the user to
-        // update the manager app
-        val globalBundlesForCheck = patchBundleRepository.awaitSnapshot().enabledInfo
-        appliedSelection.keys.forEach { uid ->
-            val bundle = globalBundlesForCheck[uid] ?: return@forEach
-            if (bundle.requiresNewerPatcher) {
-                managerOutdated = Screen.ManagerOutdated(
-                    uid = uid,
-                    sourceName = bundle.name,
-                    patcherVersion = bundle.patcherVersion.orEmpty()
-                )
-                return false
-            }
-        }
+        run = run.copy(
+            selection = available,
+            sources = bundles.filter { it.uid in input.sourceScope }.map { it.toRunSource(input.allowIncompatible) }
+        )
+        patchRun.setTotalPatches(patchCount)
 
         // Validate any file-system paths supplied as patch options before handing off to the worker
         val pathFailures = withContext(Dispatchers.IO) {
-            validateOptionPaths(appliedOptions.restrictTo(runSelection), globalBundlesForCheck.values, packageName)
+            validateOptionPaths(run.options.restrictTo(run.selection), bundles, packageName)
         }
         if (pathFailures.isNotEmpty()) {
             inaccessibleOptionPaths = pathFailures
@@ -727,11 +586,11 @@ class PatcherViewModel(
             return false
         }
 
-        startWorker(appliedOptions)
+        startWorker()
         return true
     }
 
-    // Held from the start of the run, while the screen is still up, until the original is saved
+    // Held from the start of the run, while the screen is still up, until what it leaves is kept
     // and an auto-install has its own hold, since both follow the worker that ends its foreground
     private var foregroundHold: ForegroundWork.Hold? = null
 
@@ -740,7 +599,7 @@ class PatcherViewModel(
         foregroundHold = null
     }
 
-    private fun startWorker(options: Options) {
+    private fun startWorker() {
         releaseForeground()
         foregroundHold = foregroundWork.hold(
             OngoingContent(
@@ -748,192 +607,16 @@ class PatcherViewModel(
                 app.getText(R.string.patcher_notification_text)
             )
         )
-        // The run writes a new APK over the one read before
-        patchedPackageInfo = null
-        val workId = launchWorker(options)
+        val workId = launchWorker()
         patcherWorkerId = ParcelUuid(workId)
         observeWorker(workId)
     }
 
-    /**
-     * Save original APK file for future repatching.
-     * Called after successful patching, independent of installation method.
-     * For split APK archives: inputFile points to the merged mono-APK already saved to
-     * originalApksDir by the worker via onMergedApkReady - this call will detect the
-     * existing record and skip re-saving. A mount install keeps the archive instead, which is
-     * saved here, as the stock app it restores is installed from the archive's signed splits.
-     * An archive with OBB files is saved here as well, since the merged APK lacks the OBB files
-     * patches read, so the worker does not keep it.
-     * For regular APK files, saves the APK itself, without the native libraries a run strips.
-     *
-     * Thread-safe: uses mutex to prevent concurrent saves from observeWorker and persistPatchedApp.
-     */
-    private suspend fun saveOriginalApkIfNeeded() = saveOriginalApkMutex.withLock {
-        try {
-            // Determine which file to save.
-            // For SelectedApp.Local with a split archive: inputFile is updated to the merged
-            // mono-APK via setInputFile(merged=true) after prepareIfNeeded() completes, so
-            // we always use inputFile here - it already points to the correct file.
-            val fileToSave = when (val selected = input.selectedApp) {
-                is SelectedApp.Local -> inputFile ?: selected.file
-                else -> inputFile
-            }
-
-            if (fileToSave == null || !fileToSave.exists()) {
-                Log.w(PATCHER_LOG_TAG, "File to save doesn't exist, skipping original APK save")
-                return@withLock
-            }
-
-            val moveSource = (input.selectedApp as? SelectedApp.Local)?.temporary == true
-            val savedFile = originalApkRepository.saveIfNotKept(
-                packageName = packageName,
-                sourceFile = fileToSave,
-                fallbackVersion = input.selectedApp.version ?: "unknown",
-                moveSource = moveSource,
-                forMount = usingMountInstall
-            )
-
-            if (savedFile != null) {
-                if (moveSource && !fileToSave.exists()) {
-                    inputFile = null
-                }
-                Log.i(PATCHER_LOG_TAG, "Original APK/archive saved: ${savedFile.name}")
-            }
-        } catch (e: Exception) {
-            // Don't fail patching if save fails
-            Log.w(PATCHER_LOG_TAG, "Failed to save original APK", e)
-        }
-    }
-
-    // The copy this run kept, which a later record of the same build reuses rather than copies again
-    private var retainedCopy: File? = null
-
-    /**
-     * The build as it is recorded: named by the APK itself, with the selection scoped to the app
-     * the run started from.
-     */
-    private class BuiltApp(
-        val packageName: String,
-        val version: String,
-        val isClone: Boolean,
-        val selection: PatchSelection,
-        val bundles: Map<Int, PatchBundleInfo.Scoped>,
-        val exportData: ApkExportData
-    )
-
-    private suspend fun builtApp(packageInfo: PackageInfo): BuiltApp {
-        // Scoped to the original package name, so every applied patch is still recognized once
-        // the run has built the app under a name of its own
-        val bundles = scopedBundles()
-        val selection = sanitizeSelection(appliedSelection, bundles)
-        val isClone = producedClone(packageInfo.packageName, selection, bundles)
-        val exportData = pm.exportData(packageInfo, collectSelectedBundleMetadata(), isClone, version)
-        return BuiltApp(
-            packageName = packageInfo.packageName,
-            version = exportData.appVersion ?: UNSPECIFIED_VERSION,
-            isClone = isClone,
-            selection = selection,
-            bundles = bundles,
-            exportData = exportData
-        )
-    }
-
-    private suspend fun recordBuild(built: BuiltApp, installType: InstallType) {
-        retainedCopy = installedAppRepository.recordPatchedBuild(
-            apk = retainedCopy?.takeIf { it.exists() } ?: outputFile,
-            currentPackageName = built.packageName,
-            originalPackageName = packageName,
-            isClone = built.isClone,
-            version = built.version,
-            installType = installType,
-            patchSelection = built.selection
-        )
-    }
-
-    /**
-     * Records the finished build as saved right away, so a build the user walks away from is not
-     * lost, together with the configuration it was built with.
-     */
-    private suspend fun recordFinishedBuild() = withContext(NonCancellable + Dispatchers.IO) {
-        val packageInfo = patchedApp() ?: run {
-            Log.e(PATCHER_LOG_TAG, "Failed to read the patched APK")
-            return@withContext
-        }
-        val built = builtApp(packageInfo)
-        withContext(Dispatchers.Main) {
-            exportMetadata = built.exportData
-        }
-        recordBuild(built, InstallType.SAVED)
-
-        // What the user chose to patch with is kept whether the APK is, the two are separate settings
-        val options = validatePatchOptions(appliedOptions, built.bundles.values.patchesByName())
-        persistConfiguration(
-            configurationPackageName = builtConfigurationKey(packageName, built.packageName, built.isClone),
-            selection = built.selection,
-            options = options,
-            bundles = built.bundles
-        )
-        appliedSelection = built.selection
-        appliedOptions = options
-    }
-
     /** Records the build again as what an install or mount made of it. */
-    suspend fun persistPatchedApp(
-        currentPackageName: String?,
-        installType: InstallType
-    ): Boolean = withContext(NonCancellable + Dispatchers.IO) {
-        // NonCancellable: this body must run to completion even if the caller's scope is
-        // canceled mid-way, so the DB row never diverges from the installed APK
-        val packageInfo = patchedApp() ?: currentPackageName?.let(pm::getPackageInfo)
-        if (packageInfo == null) {
-            Log.e(PATCHER_LOG_TAG, "Failed to resolve package info for patched APK")
-            return@withContext false
-        }
-
-        // This call is safe, it will skip if already saved
-        saveOriginalApkIfNeeded()
-
-        recordBuild(builtApp(packageInfo), installType)
-        true
+    private suspend fun recordInstall(packageName: String, installType: InstallType): Boolean {
+        recorder.recordInstall(run, build ?: return false, packageName, installType)
+        return true
     }
-
-    /**
-     * Stores the patches and options this run was built with under the install it produced.
-     *
-     * A configuration describes an install, and every install of an app keeps its own. A run that
-     * produced a copy therefore leaves the one it started from untouched: what it writes is a
-     * copy, taken at the moment the copy came into being.
-     *
-     * Only expert mode reads it back, so a run of simple mode leaves it as it is.
-     */
-    private suspend fun persistConfiguration(
-        configurationPackageName: String,
-        selection: PatchSelection,
-        options: Options,
-        bundles: Map<Int, PatchBundleInfo.Scoped>
-    ) {
-        if (!input.selectedByHand || !prefs.useExpertMode.get()) return
-
-        savedConfiguration.save(
-            configurationKey = configurationPackageName,
-            selection = selection,
-            scope = input.sourceScope,
-            options = options,
-            // Taken here as well as before patching, because a copy starts out with no snapshot of
-            // its own and would flag every patch it was just built with as new
-            seenPatches = bundles.values.patchNamesByUid(),
-            leftOutPatches = bundles.values.patchesLeftOutByUid(input.allowIncompatible),
-            otherBuildPatches = bundles.values.otherBuildPatchesByUid()
-        )
-    }
-
-    override var downloadProgress by savedStateHandle.saveable(
-        key = "downloadProgress",
-        stateSaver = autoSaver()
-    ) {
-        mutableStateOf<Pair<Long, Long?>?>(null)
-    }
-        private set
 
     /**
      * True while an APK export is in progress. Observed by UI to disable the save button.
@@ -946,8 +629,7 @@ class PatcherViewModel(
             if (isSaving.value) return@let
             isSaving.value = true
             try {
-                ensureExportMetadata()
-                finishExport(app.exportFileTo(outputFile, targetUri))
+                finishExport(app.exportFileTo(builtFile, targetUri))
             } finally {
                 isSaving.value = false
             }
@@ -969,67 +651,23 @@ class PatcherViewModel(
         postPatchPrompts.trigger()
     }
 
-    fun rejectInteraction() {
-        currentActivityRequest?.first?.complete(false)
-    }
-
-    fun allowInteraction() {
-        currentActivityRequest?.first?.complete(true)
-    }
-
-    fun handleActivityResult(result: ActivityResult) {
-        launchedActivity?.complete(result)
-    }
-
-    private fun launchWorker(options: Options): UUID =
+    private fun launchWorker(): UUID =
         workerRepository.launchExpedited<PatcherWorker, PatcherWorker.Args>(
-            buildWorkerArgs(options)
+            PatcherWorker.Args(
+                input = selectedApp,
+                output = outputFile.path,
+                selectedPatches = run.selection,
+                options = run.options,
+                logger = patchRun.logger,
+                onPatchCompleted = { patchRun.onPatchCompleted() },
+                onPatchFailed = patchRun::onPatchFailed,
+                onPatchingRestarted = { patchRun.onRestart() },
+                onProgress = patchRun::onProgress,
+                onTaskProgress = patchRun::onTaskProgress,
+                patchSources = run.patchSources,
+                useMount = usingMountInstall
+            )
         )
-
-    private fun buildWorkerArgs(options: Options): PatcherWorker.Args {
-        val selectedForRun = when (val selected = input.selectedApp) {
-            is SelectedApp.Local -> selected.copy(file = inputFile ?: selected.file)
-
-            else -> selected
-        }
-
-        val shouldPreserveInput =
-            selectedForRun is SelectedApp.Local && selectedForRun.temporary
-
-        return PatcherWorker.Args(
-            selectedForRun,
-            outputFile.path,
-            runSelection,
-            options,
-            patchRun.logger,
-            onPatchCompleted = { patchRun.onPatchCompleted() },
-            onPatchFailed = patchRun::onPatchFailed,
-            onPatchingRestarted = { patchRun.onRestart() },
-            setInputFile = { file, needsSplit, merged ->
-                val previous = inputFile
-                val storedFile = when {
-                    // The merged APK takes over from the archive the run started from
-                    merged || !shouldPreserveInput -> file
-                    // Copied on an attempt the system cut short, and still this run's input
-                    previous?.exists() == true -> previous
-                    else -> withContext(Dispatchers.IO) {
-                        File(fs.tempDir, "input-${System.currentTimeMillis()}.apk")
-                            .also { file.copyTo(it, overwrite = true) }
-                    }
-                }
-                if (merged && shouldPreserveInput && previous != null && previous != storedFile) {
-                    withContext(Dispatchers.IO) { previous.delete() }
-                }
-
-                withContext(Dispatchers.Main) { inputFile = storedFile }
-                patchRun.updateSplitRequirement(storedFile, needsSplit, merged)
-            },
-            onProgress = patchRun::onProgress,
-            onTaskProgress = patchRun::onTaskProgress,
-            patchSources = patchSourcesForLog,
-            useMount = usingMountInstall
-        )
-    }
 
     private fun observeWorker(id: UUID) {
         observeWorkerJob?.cancel()
@@ -1042,37 +680,7 @@ class PatcherViewModel(
                 when (workInfo?.state) {
                     WorkInfo.State.SUCCEEDED -> {
                         patchRun.stopStallWatch()
-
-                        // Save original APK before deleting temporary file (blocking).
-                        // Launched independently so cancelling observeWorkerJob (new patch run)
-                        // does not interrupt cleanup that is already in progress.
-                        viewModelScope.launch(Dispatchers.IO) {
-                            try {
-                                saveOriginalApkIfNeeded()
-                            } finally {
-                                // The worker leaves a mount's input in place, while the copy made
-                                // of it is what the mount installs from and drops once done
-                                if (usingMountInstall) {
-                                    (input.selectedApp as? SelectedApp.Local)
-                                        ?.takeIf { it.temporary && it.file != inputFile }
-                                        ?.file?.delete()
-                                }
-                                // Before the result shows, which names the app by the APK, and so an
-                                // install started from it records over this
-                                runCatching { recordFinishedBuild() }
-                                    .onFailure { Log.w(PATCHER_LOG_TAG, "Failed to record the patched app", it) }
-                                withContext(Dispatchers.Main) {
-                                    if (!usingMountInstall) cleanupTemporaryInput()
-                                    patchingCompletedAt = System.currentTimeMillis()
-                                    patchingCompletedInForeground = patcherSucceeded.subscriptionCount.value > 0
-                                    isPatching = false
-                                    runReport = patchRun.report()
-                                    patcherSucceeded.value = true
-                                    scheduleSuccessScreen()
-                                    scheduleAutoInstallIfNeeded()
-                                }
-                            }
-                        }
+                        finishRun(workInfo.outputData.getBoolean(PatcherWorker.ORIGINAL_KEPT_KEY, false))
                     }
 
                     WorkInfo.State.FAILED -> {
@@ -1102,6 +710,27 @@ class PatcherViewModel(
         }
     }
 
+    /**
+     * Keeps what the run left behind and shows how it went.
+     *
+     * @param originalKept See [RunRecorder.record].
+     */
+    private suspend fun finishRun(originalKept: Boolean) {
+        // Before the result shows, which names the app by the APK, and so an install started from it
+        // records over this
+        build = recorder.record(run, selectedApp, outputFile, originalKept)
+        // A mount restores the stock app from it, and drops it itself once done
+        if (!usingMountInstall) discardInput()
+
+        patchingCompletedAt = System.currentTimeMillis()
+        patchingCompletedInForeground = patcherSucceeded.subscriptionCount.value > 0
+        isPatching = false
+        runReport = patchRun.report()
+        patcherSucceeded.value = true
+        scheduleSuccessScreen()
+        scheduleAutoInstallIfNeeded()
+    }
+
     /** What is left of the beat the progress screen holds a finished run for. */
     private val successScreenDelay: Duration
         get() {
@@ -1114,7 +743,7 @@ class PatcherViewModel(
         showSuccessScreen = true
     }
 
-    // An install outlives this screen and reads output.apk until it is done
+    // An install outlives this screen and reads the APK until it is done
     private var installStarted = false
 
     /** An install held back until the user accepts that it lands beside the app rather than on it. */
@@ -1162,19 +791,19 @@ class PatcherViewModel(
         installStarted = true
         if (usingMountInstall) {
             installer.installMount(
-                outputFile = outputFile,
-                inputFile = inputFile,
-                inputIsTemporary = inputFileIsDisposable,
+                outputFile = builtFile,
+                inputFile = selectedApp.file,
+                inputIsTemporary = selectedApp.temporary,
                 packageName = packageName,
-                onPersistApp = ::persistPatchedApp
+                onPersistApp = ::recordInstall
             )
             return
         }
         val install = {
             installer.install(
-                outputFile = outputFile,
+                outputFile = builtFile,
                 originalPackageName = packageName,
-                onPersistApp = ::persistPatchedApp,
+                onPersistApp = ::recordInstall,
                 autoUninstallOnConflict = automatic
             )
         }
@@ -1186,7 +815,7 @@ class PatcherViewModel(
 
     private fun scheduleAutoInstallIfNeeded() = viewModelScope.launch {
         // A patch is free to rename the app, and the name it built under is the one being replaced
-        val target = patchedApp()?.packageName ?: packageName
+        val target = build?.exportData?.packageName ?: packageName
         if (!installerManager.autoInstallAllowed(target, mount = usingMountInstall)) {
             releaseForeground()
             return@launch
@@ -1202,36 +831,6 @@ class PatcherViewModel(
         releaseForeground()
     }
 
-    private fun initialSplitRequirement(selectedApp: SelectedApp): Boolean =
-        when (selectedApp) {
-            is SelectedApp.Local -> SplitArchive.isSplitArchive(selectedApp.file)
-            else -> false
-        }
-
-    private fun sanitizeSelection(
-        selection: PatchSelection,
-        bundles: Map<Int, PatchBundleInfo.Scoped>
-    ): PatchSelection = buildMap {
-        selection.forEach { [uid, patches] ->
-            val bundle = bundles[uid]
-            if (bundle == null) {
-                // Keep unknown bundles so applied patches stay visible even if the source is missing.
-                if (patches.isNotEmpty()) put(uid, patches.toSet())
-                return@forEach
-            }
-
-            val valid = bundle.patches.map { it.name }.toSet()
-            val kept = patches.filter { it in valid }.toSet()
-            if (kept.isNotEmpty()) {
-                put(uid, kept)
-            } else if (patches.isNotEmpty()) {
-                // If everything was filtered out by compatibility, still keep the original set so
-                // the app info screen can show the applied bundle/patch names.
-                put(uid, patches.toSet())
-            }
-        }
-    }
-
     /**
      * Immediately cancels the patcher worker.
      * Called when the user confirms cancellation so the worker stops before
@@ -1241,13 +840,17 @@ class PatcherViewModel(
         patcherWorkerId?.uuid?.let(workManager::cancelWorkById)
     }
 
-    private fun cleanupTemporaryInput() {
-        if (input.selectedApp is SelectedApp.Local && input.selectedApp.temporary) {
-            // A merged split may already sit with the saved originals, which outlive the run
-            if (inputFileIsDisposable) inputFile?.delete()
-            inputFile = null
-            patchRun.updateSplitRequirement(null)
-        }
+    // Whether the next run is set up from the input, which whoever does so deletes in turn
+    private var inputHandedBack = false
+
+    /** Leaves the input to be patched again with other patches, however this run ended. */
+    fun handBackInput() {
+        inputHandedBack = true
+    }
+
+    /** Deletes the input where it is a copy made for this run. */
+    private fun discardInput() {
+        if (selectedApp.temporary && !inputHandedBack) selectedApp.file.delete()
     }
 
     /**
@@ -1263,12 +866,12 @@ class PatcherViewModel(
         patcherWorkerId?.uuid?.let(workManager::cancelWorkById)
         releaseForeground()
         // A mount restores the stock app from the input, and drops it itself once done
-        if (!installStarted || !usingMountInstall) cleanupTemporaryInput()
+        if (!installStarted || !usingMountInstall) discardInput()
         stopCompletionSound()
         patchRun.stopStallWatch()
 
-        // An install left running is still reading output.apk, which the next run or a restart
-        // clears instead
+        // An install left running may still be reading the APK there, which the next run or a
+        // restart clears instead
         if (!installStarted) tempDir.deleteRecursively()
     }
 
@@ -1279,5 +882,7 @@ class PatcherViewModel(
         private const val KEY_FAILED_PATCH = "failed_patch"
         private const val KEY_SUCCEEDED = "succeeded"
         private const val KEY_SUCCESS_SCREEN = "success_screen"
+        private const val KEY_RUN = "run"
+        private const val KEY_BUILD = "build"
     }
 }

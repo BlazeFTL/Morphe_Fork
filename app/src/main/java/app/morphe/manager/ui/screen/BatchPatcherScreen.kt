@@ -102,6 +102,8 @@ fun BatchPatcherScreen(
 
     InstallerFlowDialogs(installViewModel = installViewModel)
 
+    RunGuardQuestion(viewModel.guard)
+
     PostPatchPromptDialogs(
         prompts = viewModel.postPatchPrompts,
         onStartTour = onStartTour,
@@ -110,7 +112,7 @@ fun BatchPatcherScreen(
     )
 
     // Clearing the queue empties the state, while the page leaves as it stood
-    val current = rememberWhileVisible(visible = viewModel.isOpen, value = state)
+    val current = rememberWhileVisible(visible = viewModel.isOpen, value = state.takeIf { viewModel.isPlanned })
     // One list drives both "Install all" and the button of each card
     val installRequestsByItem = remember(current?.items) { viewModel.installRequests(current) }
     val installRequests: List<InstallQueueRequest> = installRequestsByItem.values.toList()
@@ -484,6 +486,7 @@ fun BatchPatcherScreen(
                             onSelectApk = { viewModel.beginApkChoice(item) },
                             onToggleExcluded = { viewModel.toggleExcluded(item.id) },
                             onAccept = { viewModel.accept(item) },
+                            onUpdateManager = { viewModel.showManagerUpdate(item) },
                             onDeselectOtherVersions = { viewModel.deselectOtherVersions(item) },
                             // Asked only where mounting is possible at all, since nothing else has a choice
                             onChooseTarget = { targetItem = item }.takeIf { viewModel.canMount },
@@ -502,7 +505,7 @@ fun BatchPatcherScreen(
                             onShare = item.patchedBuild?.let { { share(listOf(item)) } },
                             onOpen = item.installedPackageName
                                 ?.takeIf { item.installOutcome == BatchInstallOutcome.INSTALLED }
-                                ?.let { { viewModel.openApp(it) } },
+                                ?.let { { installViewModel.openApp(it) } },
                             onShowReport = item.report?.let { report ->
                                 { onOpen(Screen.RunReport(item.packageName, item.shownName, report)) }
                             },
@@ -704,6 +707,7 @@ private fun BatchItemCard(
     onSelectApk: () -> Unit,
     onToggleExcluded: () -> Unit,
     onAccept: () -> Unit,
+    onUpdateManager: () -> Unit,
     onDeselectOtherVersions: () -> Unit,
     onChooseTarget: (() -> Unit)? = null,
     onEditPatches: (() -> Unit)? = null,
@@ -787,6 +791,7 @@ private fun BatchItemCard(
                 onSelectApk = onSelectApk,
                 onEditPatches = onEditPatches,
                 onAccept = onAccept,
+                onUpdateManager = onUpdateManager,
                 onDeselectOtherVersions = onDeselectOtherVersions
             )
             ResultNotice(item = item.takeUnless { editable }, onShowError = onShowError)
@@ -966,8 +971,11 @@ private fun QueuedNotices(
     onSelectApk: () -> Unit,
     onEditPatches: (() -> Unit)?,
     onAccept: () -> Unit,
+    onUpdateManager: () -> Unit,
     onDeselectOtherVersions: () -> Unit
 ) = Column(modifier = Modifier.padding(horizontal = Defaults.SpaceLarge)) {
+    val editAction = onEditPatches?.let { NoticeAction(stringResource(R.string.batch_patch_edit_patches), it) }
+
     FoldingContent(item?.takeIf { it.state.needsAttention }) { blocked ->
         ItemNotice(
             text = blockerText(blocked).orEmpty(),
@@ -976,14 +984,17 @@ private fun QueuedNotices(
                 BatchItemState.NEEDS_APK ->
                     NoticeAction(stringResource(R.string.home_select_apk_title), onSelectApk)
 
-                BatchItemState.NO_SELECTION ->
-                    onEditPatches?.let { NoticeAction(stringResource(R.string.batch_patch_edit_patches), it) }
+                BatchItemState.NO_SELECTION -> editAction
+
+                BatchItemState.OUTDATED_MANAGER ->
+                    NoticeAction(stringResource(R.string.sources_management_outdated_manager_badge), onUpdateManager)
 
                 BatchItemState.VERSION_MISMATCH ->
                     NoticeAction(stringResource(R.string.batch_patch_force_version), onAccept)
 
                 // The same wording the single-app flow answers these very questions with
                 BatchItemState.FOREIGN_ABI,
+                BatchItemState.NEWER_ANDROID,
                 BatchItemState.SPLIT_ARCHIVE,
                 BatchItemState.UNVERIFIED_SIGNATURE ->
                     NoticeAction(stringResource(R.string.home_dialog_unsupported_version_dialog_proceed), onAccept)
@@ -1000,6 +1011,13 @@ private fun QueuedNotices(
                 stringResource(R.string.expert_mode_other_versions_deselect),
                 onDeselectOtherVersions
             )
+        )
+    }
+
+    FoldingContent(item?.patchesToFillIn?.takeIf { it.isNotEmpty() }) { patches ->
+        ItemNotice(
+            text = stringResource(R.string.patch_option_required_missing, patches.joinToString()),
+            action = editAction
         )
     }
 
@@ -1100,6 +1118,9 @@ private fun blockerText(item: BatchPatchItem): String? = when (item.state) {
         stringResource(R.string.batch_patch_wrong_package, it)
     } ?: stringResource(R.string.batch_patch_needs_apk)
 
+    BatchItemState.OUTDATED_MANAGER ->
+        stringResource(R.string.batch_patch_outdated_manager, item.outdatedFor?.name.orEmpty())
+
     BatchItemState.NO_PATCHES -> stringResource(R.string.home_no_patches_available)
 
     BatchItemState.NO_SELECTION -> stringResource(R.string.batch_patch_no_selection)
@@ -1110,6 +1131,8 @@ private fun blockerText(item: BatchPatchItem): String? = when (item.state) {
     )
 
     BatchItemState.FOREIGN_ABI -> stringResource(R.string.batch_patch_foreign_abi, item.message.orEmpty())
+
+    BatchItemState.NEWER_ANDROID -> stringResource(R.string.batch_patch_newer_android, item.message.orEmpty())
 
     BatchItemState.SPLIT_ARCHIVE -> stringResource(R.string.batch_patch_split_archive)
 
@@ -1148,7 +1171,7 @@ private fun patchesLabel(item: BatchPatchItem): String? {
     val count = pluralStringResource(R.plurals.patch_count, item.patchCount, item.patchCount.toString())
     // Only the sources actually contributing patches, so a source the user took nothing
     // from is not listed as one the app is patched from
-    val sources = item.patchSources.joinToString(", ") { it.name }
+    val sources = item.run.patchSources.joinToString(", ") { it.name }
     return if (sources.isEmpty()) count else "$count • $sources"
 }
 
@@ -1163,8 +1186,10 @@ private fun BatchStateBadge(state: BatchItemState) {
         BatchItemState.CANCELLED -> R.string.canceled to SemanticTone.Neutral
         BatchItemState.EXCLUDED -> R.string.excluded to SemanticTone.Neutral
         BatchItemState.NEEDS_APK -> R.string.batch_patch_state_no_apk to SemanticTone.Error
+        BatchItemState.OUTDATED_MANAGER -> R.string.patcher_incompatible_patcher_title to SemanticTone.Error
         BatchItemState.VERSION_MISMATCH -> R.string.version to SemanticTone.Warning
         BatchItemState.FOREIGN_ABI -> R.string.home_app_info_cpu_arch to SemanticTone.Warning
+        BatchItemState.NEWER_ANDROID -> R.string.batch_patch_state_newer_android to SemanticTone.Warning
         BatchItemState.SPLIT_ARCHIVE -> R.string.patcher_field_split to SemanticTone.Warning
         BatchItemState.UNVERIFIED_SIGNATURE -> R.string.home_unverified to SemanticTone.Warning
 

@@ -48,14 +48,24 @@ object SplitApkPreparer {
     /**
      * Copies an installed app into [directory] as one file named after [packageName]: an APKS
      * archive of [baseApk] and its [splitApks] for a split install, the APK itself otherwise.
-     * Throws when its files are gone from the device.
+     * Every copy is a file of its own, as the run it is made for deletes it while another may be
+     * patching the same app. Throws when its files are gone from the device, a copy cut short deleted.
      */
-    fun copyInstalledApp(packageName: String, baseApk: String, splitApks: List<String>, directory: File): File =
-        if (splitApks.isNotEmpty()) {
-            directory.resolve("${packageName}_installed.apks").also { writeApksArchive(baseApk, splitApks, it) }
-        } else {
-            directory.resolve("${packageName}_installed.apk").also { File(baseApk).copyTo(it, overwrite = true) }
+    fun copyInstalledApp(packageName: String, baseApk: String, splitApks: List<String>, directory: File): File {
+        val extension = if (splitApks.isEmpty()) "apk" else "apks"
+        val copy = directory.resolve("${packageName}_installed_${System.currentTimeMillis()}.$extension")
+        try {
+            if (splitApks.isEmpty()) {
+                File(baseApk).copyTo(copy, overwrite = true)
+            } else {
+                writeApksArchive(baseApk, splitApks, copy)
+            }
+        } catch (e: Exception) {
+            copy.delete()
+            throw e
         }
+        return copy
+    }
 
     /**
      * Packs [baseApk] and its [splitApks] into an APKS archive at [output], each under its own

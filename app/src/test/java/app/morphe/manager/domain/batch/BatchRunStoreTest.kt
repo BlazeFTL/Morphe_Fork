@@ -7,6 +7,8 @@ package app.morphe.manager.domain.batch
 
 import android.app.Application
 import app.morphe.manager.domain.apk.ApkExportData
+import app.morphe.manager.domain.selection.PatchedBuild
+import app.morphe.manager.domain.selection.RunSource
 import app.morphe.manager.patcher.logger.LogLevel
 import app.morphe.manager.patcher.patch.PatchSourceRef
 import app.morphe.manager.patcher.progress.PatchRunReport
@@ -48,7 +50,7 @@ class BatchRunStoreTest {
         appName = "App $packageName",
         source = BatchApkSource.SavedOriginal(dir.resolve("$packageName.apk"), "1.0", 10),
         selection = mapOf(1 to setOf("Theme", "Rename")),
-        bundles = listOf(BatchBundleRef(1, "Source", "2.0", setOf("Theme", "Rename", "Ads"), setOf("Rename"))),
+        bundles = listOf(RunSource(1, "Source", "2.0", setOf("Theme", "Rename", "Ads"), setOf("Rename"))),
         state = state
     )
 
@@ -80,7 +82,7 @@ class BatchRunStoreTest {
 
         assertEquals(finished, read)
         assertEquals(1, read.warned)
-        assertTrue(read.items.first().producesCloneAs("app.copy"))
+        assertTrue(read.items.first().run.producesCloneAs("app.copy"))
     }
 
     @Test

@@ -5,6 +5,7 @@
 
 package app.morphe.manager.domain.batch
 
+import app.morphe.manager.domain.selection.RunSource
 import app.morphe.manager.util.PatchSelection
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,13 +13,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BatchPatchItemTest {
-    private fun bundle(uid: Int, vararg otherVersions: String) = BatchBundleRef(
+    private fun source(uid: Int, missingPatcher: String? = null) = RunSource(
         uid = uid,
         name = "Source",
         version = null,
-        patchNames = otherVersions.toSet() + "Current",
+        patchNames = setOf("Current", "Old", "Old too", "Older"),
         renamingPatchNames = emptySet(),
-        otherVersionPatchNames = otherVersions.toSet()
+        missingPatcher = missingPatcher
     )
 
     private fun item(selection: PatchSelection) = BatchPatchItem(
@@ -27,7 +28,8 @@ class BatchPatchItemTest {
         source = null,
         selection = selection,
         options = emptyMap(),
-        bundles = listOf(bundle(1, "Old", "Old too"), bundle(2, "Older")),
+        bundles = listOf(source(1), source(2)),
+        otherVersionPatches = mapOf(1 to setOf("Old", "Old too"), 2 to setOf("Older")),
         state = BatchItemState.READY
     )
 
@@ -38,6 +40,27 @@ class BatchPatchItemTest {
         assertEquals(2, item.otherVersionPatchCount)
         assertEquals(mapOf(1 to setOf("Current", "Older")), item.selectionForVersion())
         assertEquals(0, item.copy(selection = mapOf(1 to setOf("Current"))).otherVersionPatchCount)
+    }
+
+    @Test
+    fun `an option to fill in is told of only for the patches still selected`() {
+        val item = item(mapOf(1 to setOf("Current", "Old"), 2 to setOf("Current")))
+            .copy(patchesMissingOptions = mapOf(1 to setOf("Old", "Old too"), 2 to setOf("Older")))
+
+        assertEquals(listOf("Old"), item.patchesToFillIn)
+        assertEquals(emptyList(), item.copy(selection = item.selectionForVersion()).patchesToFillIn)
+    }
+
+    @Test
+    fun `an app waits for an update of Morphe while it takes patches from a source that needs one`() {
+        val item = item(mapOf(1 to setOf("Current")))
+            .copy(bundles = listOf(source(1), source(2, missingPatcher = "2.0")))
+        fun taking(vararg uids: Int) = item.copy(selection = uids.associateWith { setOf("Current") })
+
+        assertEquals(BatchItemState.READY, taking(1).stateForSelection(BatchItemState.READY))
+        assertEquals(BatchItemState.OUTDATED_MANAGER, taking(1, 2).stateForSelection(BatchItemState.READY))
+        assertEquals(BatchItemState.READY, taking(1).stateForSelection(BatchItemState.OUTDATED_MANAGER))
+        assertEquals(BatchItemState.NO_SELECTION, taking().stateForSelection(BatchItemState.OUTDATED_MANAGER))
     }
 
     @Test

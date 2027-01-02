@@ -21,6 +21,7 @@ import app.morphe.manager.domain.selection.PatchSelectionUtils
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasMissingRequiredOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.listedWith
 import app.morphe.manager.domain.selection.PatchSelectionUtils.mergeBundleOptions
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesMissingOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToDisable
 import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToEnable
 import app.morphe.manager.domain.selection.PatchSelectionUtils.resetOptionsForPatch
@@ -195,6 +196,9 @@ class PatchSelectionEditor(
     /** Total number of currently selected patches across all bundles. */
     val totalSelectedCount: Int get() = runSelection.values.sumOf { it.size }
 
+    /** The patches of [runSelection] with a required option left empty. */
+    val patchesMissingOptions: PatchSelection get() = bundles.patchesMissingOptions(runSelection, options)
+
     /** True when patches from more than one bundle are selected (triggers warning on proceed). */
     val hasMultipleBundles: Boolean get() = runSelection.spansMultipleBundles()
 
@@ -319,10 +323,7 @@ class PatchSelectionEditor(
      * the run itself reaches them.
      */
     private fun recommended(bundleUid: Int): Set<String> =
-        bundles.firstOrNull { it.uid == bundleUid }
-            ?.patchSequence(allowIncompatible).orEmpty()
-            .filter(target::defaultSelected)
-            .mapTo(mutableSetOf()) { it.name }
+        bundles.firstOrNull { it.uid == bundleUid }?.let { target.defaultsOf(it, allowIncompatible) }.orEmpty()
 
     /** Switches [bundleUid] to what it selects on its own for the install target. */
     fun resetToDefault(bundleUid: Int) = switchTo(choice.withPatches(bundleUid, recommended(bundleUid))) { undo ->

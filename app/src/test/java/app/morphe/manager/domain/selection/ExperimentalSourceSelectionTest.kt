@@ -15,7 +15,6 @@ import app.morphe.manager.domain.repository.PatchOptionsRepository
 import app.morphe.manager.domain.repository.PatchSelectionRepository
 import app.morphe.manager.patcher.patch.PatchBundleInfo
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.contributingAt
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchNamesByUid
 import app.morphe.manager.patcher.patch.PatchInfo
 import app.morphe.manager.util.PatchSelection
 import app.morphe.patcher.patch.ApkArchitecture
@@ -27,7 +26,7 @@ import org.robolectric.annotation.Config
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 private const val PACKAGE = "com.example.app"
 private const val STABLE = 1
@@ -77,11 +76,8 @@ class ExperimentalSourceSelectionTest {
         configuration.save(
             configurationKey = PACKAGE,
             selection = selection,
-            scope = setOf(STABLE, EXPERIMENTAL),
             options = emptyMap(),
-            seenPatches = bundles.patchNamesByUid(),
-            leftOutPatches = emptyMap(),
-            otherBuildPatches = emptyMap()
+            sources = bundles.map { it.toRunSource(allowIncompatible = false) }
         )
     }
 
@@ -89,15 +85,18 @@ class ExperimentalSourceSelectionTest {
         bundles.contributingAt(emptySet(), pickedUids = configuration.pickedSources(PACKAGE, bundles))
 
     private suspend fun reopened() = configuration.selection(
-        PACKAGE, contributing(), InstallerType.STANDARD, ApkArchitecture.UNIVERSAL, allowIncompatible = false
-    )?.patches
+        PACKAGE,
+        contributing(),
+        PatchTarget(InstallerType.STANDARD, ApkArchitecture.UNIVERSAL, ignoresRules = false),
+        allowIncompatible = false
+    )
 
     @Test
     fun `patches picked from an experimental source are there the next time`() = runBlocking {
         val picked = mapOf(STABLE to setOf("Default"), EXPERIMENTAL to setOf("Opt-in"))
         save(picked)
 
-        assertEquals(picked, reopened())
+        assertEquals(picked, reopened().patches)
     }
 
     @Test
@@ -105,12 +104,12 @@ class ExperimentalSourceSelectionTest {
         val picked = mapOf(EXPERIMENTAL to setOf("Opt-in"))
         save(picked)
 
-        assertEquals(picked, reopened())
+        assertEquals(picked, reopened().patches)
     }
 
     @Test
     fun `an experimental source nothing was picked from stays left out`() = runBlocking {
-        assertNull(reopened())
+        assertTrue(reopened().isFirstRun)
         save(mapOf(STABLE to setOf("Default")))
 
         assertEquals(listOf(STABLE), contributing().map { it.uid })

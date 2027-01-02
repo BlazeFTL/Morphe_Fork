@@ -36,20 +36,21 @@ private const val PACKAGE = "com.example.app"
  * legitimate download behind a warning or lets a modified APK through unremarked.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, shadows = [ShadowApkReader::class])
 class ApkFileCheckTest {
     private val declared = setOf("aa", "bb")
     private val current = Build.VERSION_CODES.TIRAMISU
     private val dir = Files.createTempDirectory("morphe-apk-check").toFile()
 
     private val foreign = ApkProblem.ForeignAbi(apkAbis = listOf("armeabi-v7a"), deviceAbis = listOf("arm64-v8a"))
+    private val newerAndroid = Build.VERSION.SDK_INT.let { ApkProblem.NewerAndroid(minSdk = it + 1, deviceSdk = it) }
 
     private fun check(sdkInt: Int = current, declared: Set<String>? = this.declared, hashes: Set<String>?) =
         apkSignatureProblem(sdkInt, declared) { hashes }
 
     private fun apk(abi: String) = dir.resolve("$abi.apk").apply { writeBytes(apkOf(PACKAGE, "1.0", abi)) }
-    private fun archive(abi: String) =
-        dir.resolve("$abi.apkm").apply { writeBytes(splitArchiveOf(PACKAGE, "1.0", abi)) }
+    private fun archive(abi: String, minSdk: Int = 21) =
+        dir.resolve("$minSdk-$abi.apkm").apply { writeBytes(splitArchiveOf(PACKAGE, "1.0", abi, minSdk = minSdk)) }
 
     /** What is wrong with [file], where the sources want a full APK and declare its signers. */
     private fun problems(
@@ -91,10 +92,12 @@ class ApkFileCheckTest {
             listOf(
                 ApkProblem.WrongPackage("com.example.other"),
                 foreign,
+                newerAndroid,
                 ApkProblem.SplitArchive,
                 ApkProblem.InvalidSignature(declared, setOf("cc"))
             ),
-            problems(archive("armeabi-v7a"), packageName = "com.example.other") { setOf("cc") }.toList()
+            problems(archive("armeabi-v7a", newerAndroid.minSdk), packageName = "com.example.other") { setOf("cc") }
+                .toList()
         )
     }
 
@@ -104,10 +107,11 @@ class ApkFileCheckTest {
     }
 
     @Test
-    fun `a saved original is only asked about for its architecture`() = runBlocking {
+    fun `a saved original is only asked about for what keeps it from this device`() = runBlocking {
         assertEquals(
-            listOf(foreign),
-            problems(archive("armeabi-v7a"), isSaved = true) { fail("read for a saved original") }.toList()
+            listOf(foreign, newerAndroid),
+            problems(archive("armeabi-v7a", newerAndroid.minSdk), isSaved = true) { fail("read for a saved original") }
+                .toList()
         )
     }
 

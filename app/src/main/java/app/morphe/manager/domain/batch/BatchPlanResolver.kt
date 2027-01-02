@@ -6,7 +6,6 @@
 package app.morphe.manager.domain.batch
 
 import android.util.Log
-import app.morphe.manager.data.platform.Filesystem
 import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.data.room.apps.installed.InstalledApp
 import app.morphe.manager.data.room.apps.installed.reinstallsByMount
@@ -17,7 +16,7 @@ import app.morphe.manager.domain.apk.ApkProblem
 import app.morphe.manager.domain.apk.AppDataResolver
 import app.morphe.manager.domain.apk.AppDataSource
 import app.morphe.manager.domain.apk.LocalApkSources
-import app.morphe.manager.domain.apk.PM
+import app.morphe.manager.domain.apk.RunApks
 import app.morphe.manager.domain.apk.apkFileProblems
 import app.morphe.manager.domain.bundles.AppPatchUpdateChecker
 import app.morphe.manager.domain.bundles.AppVersionCatalog
@@ -28,27 +27,27 @@ import app.morphe.manager.domain.manager.HomeAppButtonPreferences
 import app.morphe.manager.domain.manager.PatchOptionsPreferencesManager
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.InstalledAppRepository
-import app.morphe.manager.domain.repository.OriginalApkRepository
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.repository.PatchSelectionRepository
-import app.morphe.manager.domain.selection.PatchSelectionUtils.applyAvailability
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesMissingOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.selectedForOtherVersions
+import app.morphe.manager.domain.selection.PatchSelectionUtils.validatePatchSelection
+import app.morphe.manager.domain.selection.PatchTarget
+import app.morphe.manager.domain.selection.PickedConfiguration
+import app.morphe.manager.domain.selection.RunSource
 import app.morphe.manager.domain.selection.SavedPatchConfiguration
-import app.morphe.manager.domain.selection.declaresPackageName
+import app.morphe.manager.domain.selection.toRunSource
 import app.morphe.manager.patcher.patch.PatchBundleInfo
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.contributingAt
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchesByName
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.toPatchSelection
 import app.morphe.manager.patcher.patch.VersionSupport
 import app.morphe.manager.patcher.patch.installerTypeFor
 import app.morphe.manager.patcher.patch.validateOptionPaths
 import app.morphe.manager.patcher.patch.withoutFailingPaths
-import app.morphe.manager.patcher.split.SplitApkInspector
 import app.morphe.manager.util.Options
 import app.morphe.manager.util.PatchSelection
 import app.morphe.manager.util.UNSPECIFIED_VERSION
-import app.morphe.patcher.patch.ApkArchitecture
-import app.morphe.patcher.patch.InstallerType
+import app.morphe.manager.util.androidVersionName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -95,20 +94,18 @@ internal suspend fun BatchApkSource.formFactor() = when (this) {
  */
 class BatchPlanResolver(
     private val patchBundleRepository: PatchBundleRepository,
-    private val originalApkRepository: OriginalApkRepository,
     private val installedAppRepository: InstalledAppRepository,
     private val patchSelectionRepository: PatchSelectionRepository,
     private val savedConfiguration: SavedPatchConfiguration,
     private val patchOptionsPrefs: PatchOptionsPreferencesManager,
     private val prefs: PreferencesManager,
-    private val fs: Filesystem,
     private val appDataResolver: AppDataResolver,
     private val versionCatalog: AppVersionCatalog,
     private val homeAppButtonPrefs: HomeAppButtonPreferences,
     private val localApkSources: LocalApkSources,
     private val installerManager: InstallerManager,
     private val rootInstaller: RootInstaller,
-    private val pm: PM,
+    private val runApks: RunApks,
     private val appPatchUpdates: AppPatchUpdateChecker
 ) {
     /** Resolves every package in parallel and returns the items in the requested order. */
@@ -126,7 +123,7 @@ class BatchPlanResolver(
     }
 
     /**
-     * Resolves a single target. [attachedFile] overrides source discovery and is used when
+     * Resolves a single target. [attached] overrides source discovery and is used when
      * the user attaches an APK from the preflight screen.
      *
      * @param useMount The install target the selection is resolved against, so patches that declare
@@ -137,29 +134,24 @@ class BatchPlanResolver(
      * @param accepted The states the user chose to patch the app despite, so the same file is not
      *   questioned twice.
      * @param chosenBundleUid The one source simple mode was told to patch the app from.
+     * @param picked What the user picked for the app in the queue, in place of anything saved.
      */
     suspend fun resolve(
         target: BatchTarget,
         useMount: Boolean? = null,
-        attachedFile: File? = null,
+        attached: BatchApkSource.UserFile? = null,
         compatibleVersions: List<BundledAppTarget>? = null,
         accepted: Set<BatchItemState> = emptySet(),
         preferInstalled: Boolean = false,
-        chosenBundleUid: Int? = null
+        chosenBundleUid: Int? = null,
+        picked: PickedConfiguration? = null
     ): BatchPatchItem = withContext(Dispatchers.IO) {
         val packageName = target.packageName
         val appName = resolveAppName(target)
         val mount = useMount ?: mountsByDefault(target)
 
-        val attached = try {
-            attachedFile?.let { readAttachedApk(it) }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to read the attached APK for $packageName", e)
-            null
-        }
-
         val source = try {
-            attached?.asSource() ?: findSource(packageName, preferInstalled)
+            attached?.takeIf { it.file.exists() } ?: findSource(packageName, preferInstalled)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to resolve APK source for $packageName", e)
             null
@@ -170,19 +162,27 @@ class BatchPlanResolver(
             state: BatchItemState,
             source: BatchApkSource? = null,
             message: String? = null,
-            brokenSignature: Boolean = false
+            brokenSignature: Boolean = false,
+            bundles: List<RunSource> = emptyList()
         ) = BatchPatchItem(
             target = target,
             appName = appName,
             source = source,
             selection = emptyMap(),
             options = emptyMap(),
-            bundles = emptyList(),
+            bundles = bundles,
             state = state,
             useMount = mount,
             message = message,
             brokenSignature = brokenSignature
         )
+
+        // Ahead of the APK, as none gives the app anything to be patched with until then
+        patchBundleRepository.sourceForNewerManager(packageName, chosenBundleUid)?.let { bundle ->
+            return@withContext unresolved(
+                BatchItemState.OUTDATED_MANAGER, source, bundles = listOf(bundle.toRunSource(allowIncompatible = true))
+            )
+        }
 
         if (source == null) return@withContext unresolved(BatchItemState.NEEDS_APK)
 
@@ -195,13 +195,16 @@ class BatchPlanResolver(
             is ApkProblem.ForeignAbi ->
                 unresolved(BatchItemState.FOREIGN_ABI, source, message = problem.apkAbis.joinToString())
 
+            is ApkProblem.NewerAndroid ->
+                unresolved(BatchItemState.NEWER_ANDROID, source, message = problem.minSdk.androidVersionName())
+
             is ApkProblem.SplitArchive -> unresolved(BatchItemState.SPLIT_ARCHIVE, source)
 
             is ApkProblem.InvalidSignature ->
                 unresolved(BatchItemState.UNVERIFIED_SIGNATURE, source, brokenSignature = problem.isBroken)
         }
 
-        fileProblems(packageName, source, attached)
+        fileProblems(packageName, source)
             .map { blockedBy(it) }
             .firstOrNull { it.state !in accepted }
             ?.let { return@withContext it }
@@ -214,19 +217,14 @@ class BatchPlanResolver(
             compatibleVersions = compatibleVersions
                 ?: versionCatalog.loadedCompatibleVersions()[packageName].orEmpty(),
             allowIncompatible = BatchItemState.VERSION_MISMATCH in accepted,
-            chosenBundleUid = chosenBundleUid
+            chosenBundleUid = chosenBundleUid,
+            picked = picked
         )
     }
 
-    /**
-     * What is wrong with the file of [source], read into [attached] where the user gave it. An
-     * installed app is taken as it is, since it runs here already.
-     */
-    private suspend fun fileProblems(
-        packageName: String,
-        source: BatchApkSource,
-        attached: AttachedApk?
-    ): Flow<ApkProblem.OfFile> {
+    /** What is wrong with the file of [source]. An installed app is taken as it is, since it runs here already. */
+    private suspend fun fileProblems(packageName: String, source: BatchApkSource): Flow<ApkProblem.OfFile> {
+        val given = source as? BatchApkSource.UserFile
         val file = when (source) {
             is BatchApkSource.Installed -> return emptyFlow()
             is BatchApkSource.SavedOriginal -> source.file
@@ -234,11 +232,11 @@ class BatchPlanResolver(
         }
         return apkFileProblems(
             file = file,
-            packageName = attached?.packageName,
+            packageName = given?.packageName,
             expectedPackage = packageName,
             metadata = patchBundleRepository.awaitSnapshot().appMetadata[packageName],
             isSaved = source is BatchApkSource.SavedOriginal,
-            certificates = { attached?.signatureHashes }
+            certificates = { given?.certificates ?: runApks.certificates(file) }
         )
     }
 
@@ -287,15 +285,15 @@ class BatchPlanResolver(
      * swapping its APK, so the user does not have to confirm the same version warning twice, and
      * keeps the patches that came with it. The new file itself is checked afresh.
      */
-    suspend fun reattach(item: BatchPatchItem, file: File): BatchPatchItem =
-        reresolve(item, attachedFile = file, accepted = item.acceptedForAnyApk())
+    suspend fun reattach(item: BatchPatchItem, apk: BatchApkSource.UserFile): BatchPatchItem =
+        reresolve(item, attached = apk, accepted = item.acceptedForAnyApk())
 
     /**
      * Re-resolves an app against the APK the user picked among those on the device. Only the
      * order of preference changes: the file itself is still discovered the usual way.
      */
     suspend fun useSource(item: BatchPatchItem, preferInstalled: Boolean): BatchPatchItem =
-        reresolve(item, attachedFile = null, preferInstalled = preferInstalled, accepted = item.acceptedForAnyApk())
+        reresolve(item, attached = null, preferInstalled = preferInstalled, accepted = item.acceptedForAnyApk())
 
     /** What the user accepted apart from the APK itself, which holds for any other APK of the app. */
     private fun BatchPatchItem.acceptedForAnyApk() = accepted.filterNotTo(mutableSetOf()) { it.questionsApk }
@@ -310,23 +308,46 @@ class BatchPlanResolver(
     /**
      * Re-resolves an app against sources that changed under it, keeping every choice the user
      * made on it: the attached file or the installed app, the accepted warnings, the source it is
-     * patched from, the install target.
+     * patched from, the install target, and the patches picked in the queue that are still there.
      */
-    suspend fun refresh(item: BatchPatchItem): BatchPatchItem = reresolve(item)
+    suspend fun refresh(item: BatchPatchItem): BatchPatchItem = reresolve(
+        item,
+        picked = if (item.selectionEdited) PickedConfiguration(item.selection, item.options) else null
+    )
+
+    /**
+     * Whether [item] would still be patched as it was planned: the sources it takes patches from are
+     * the ones it was planned with, and its APK is where it was.
+     */
+    suspend fun isCurrent(item: BatchPatchItem): Boolean = withContext(Dispatchers.IO) {
+        val sources = patchBundleRepository.awaitSnapshot().enabledInfo
+        val sourcesStand = item.bundles.filter { it.uid in item.selection.keys }.all { planned ->
+            val source = sources[planned.uid]
+            source != null && source.version == planned.version && source.missingPatcher == planned.missingPatcher
+        }
+        sourcesStand && when (val source = item.source) {
+            is BatchApkSource.Installed -> File(source.apkPath).exists()
+            is BatchApkSource.SavedOriginal -> source.file.exists()
+            is BatchApkSource.UserFile -> source.file.exists()
+            null -> false
+        }
+    }
 
     /** Resolves [item] again, carrying over the choices the caller does not override. */
     private suspend fun reresolve(
         item: BatchPatchItem,
-        attachedFile: File? = (item.source as? BatchApkSource.UserFile)?.file,
+        attached: BatchApkSource.UserFile? = item.source as? BatchApkSource.UserFile,
         preferInstalled: Boolean = item.source is BatchApkSource.Installed,
-        accepted: Set<BatchItemState> = item.accepted
+        accepted: Set<BatchItemState> = item.accepted,
+        picked: PickedConfiguration? = null
     ): BatchPatchItem = resolve(
         target = item.target,
         useMount = item.useMount,
-        attachedFile = attachedFile,
+        attached = attached,
         accepted = accepted,
         preferInstalled = preferInstalled,
-        chosenBundleUid = item.chosenBundleUid
+        chosenBundleUid = item.chosenBundleUid,
+        picked = picked
     ).copy(
         accepted = accepted,
         chosenBundleUid = item.chosenBundleUid
@@ -339,7 +360,8 @@ class BatchPlanResolver(
         useMount: Boolean,
         compatibleVersions: List<BundledAppTarget>,
         allowIncompatible: Boolean,
-        chosenBundleUid: Int?
+        chosenBundleUid: Int?,
+        picked: PickedConfiguration?
     ): BatchPatchItem {
         val packageName = target.packageName
         // A chosen source is the only one the app is patched from, and the version warnings
@@ -361,7 +383,7 @@ class BatchPlanResolver(
          * calling that "no patches" would hide both the reason and the buttons that fix it.
          */
         fun blocked(
-            bundleRefs: List<BatchBundleRef> = emptyList(),
+            sources: List<RunSource> = emptyList(),
             nothingSelected: Boolean = false
         ) = BatchPatchItem(
             target = target,
@@ -371,7 +393,7 @@ class BatchPlanResolver(
             options = emptyMap(),
             // Nothing is selected only where the defaults leave nothing, which is set up by hand
             selectedByHand = nothingSelected,
-            bundles = bundleRefs,
+            bundles = sources,
             experimentalVersion = support.isExperimental,
             state = when {
                 versionMismatch -> BatchItemState.VERSION_MISMATCH
@@ -400,20 +422,19 @@ class BatchPlanResolver(
             )
         if (contributing.isEmpty()) return blocked()
 
-        val apkArchitecture = source.apkArchitecture()
-        val bundleRefs = contributing.map { it.toRef(allowIncompatible, installerTypeFor(useMount), apkArchitecture) }
-
-        val selection = resolveSelection(
-            configurationKey = configurationKey,
-            bundles = contributing,
-            allowIncompatible = allowIncompatible,
-            useMount = useMount,
-            apkArchitecture = apkArchitecture
+        val patchTarget = PatchTarget(
+            installerType = installerTypeFor(useMount),
+            apkArchitecture = source.apkArchitecture(),
+            ignoresRules = false
         )
+        val runSources = contributing.map { it.toRunSource(allowIncompatible) }
 
-        if (selection.patches.values.sumOf { it.size } == 0) return blocked(bundleRefs, nothingSelected = true)
+        val selection = resolveSelection(configurationKey, contributing, allowIncompatible, patchTarget, picked)
 
-        val savedOptions = resolveOptions(target, configurationKey, contributing, selection.selectedByHand)
+        if (selection.patches.values.sumOf { it.size } == 0) return blocked(runSources, nothingSelected = true)
+
+        val savedOptions = picked?.options
+            ?: resolveOptions(target, configurationKey, contributing, selection.selectedByHand)
 
         // A queue must not stop to ask about one app, so a path that leads nowhere is dropped
         // here and reported on the preflight screen instead of failing inside the patcher
@@ -427,36 +448,24 @@ class BatchPlanResolver(
             selection = selection.patches,
             options = options,
             selectedByHand = selection.selectedByHand,
-            bundles = bundleRefs,
+            selectionEdited = picked != null,
+            bundles = runSources,
+            otherVersionPatches = contributing.associate { bundle ->
+                bundle.uid to bundle.selectedForOtherVersions(bundle.patchesForOtherVersions()) {
+                    patchTarget.lockState(it, singleBundle = true)
+                }.mapTo(mutableSetOf()) { it.name }
+            },
             experimentalVersion = support.isExperimental,
             versionTargets = compatibleVersions.takeUnless { versionMismatch || source.version == UNSPECIFIED_VERSION }
                 .orEmpty(),
             apkBuild = contributing.firstNotNullOfOrNull { it.formFactor },
             ignoredVersion = homeAppButtonPrefs.ignoredVersions.value[packageName],
+            patchesMissingOptions = contributing.patchesMissingOptions(selection.patches, options),
             unreadableOptionPaths = unreadablePaths,
             state = if (versionMismatch) BatchItemState.VERSION_MISMATCH else BatchItemState.READY,
             useMount = useMount
-        )
+        ).let { it.copy(state = it.stateForSelection(it.state)) }
     }
-
-    private fun PatchBundleInfo.Scoped.toRef(
-        allowIncompatible: Boolean,
-        installerType: InstallerType,
-        apkArchitecture: ApkArchitecture
-    ) = BatchBundleRef(
-        uid = uid,
-        name = name,
-        version = version,
-        patchNames = patches.mapTo(mutableSetOf()) { it.name },
-        renamingPatchNames = patches
-            .filter { it.declaresPackageName }
-            .mapTo(mutableSetOf()) { it.name },
-        leftOutPatchNames = patchesLeftOut(allowIncompatible),
-        otherVersionPatchNames = selectedForOtherVersions(patchesForOtherVersions()) {
-            it.lockState(installerType, apkArchitecture)
-        }.mapTo(mutableSetOf()) { it.name },
-        otherBuildPatchNames = otherBuildPatches
-    )
 
     /**
      * Whether [target] is patched for a root mount when the user picked nothing else. An install
@@ -482,41 +491,26 @@ class BatchPlanResolver(
 
     /**
      * Mirrors the single-app selection rules across every contributing bundle. Simple mode
-     * patches with the bundle defaults alone, while expert mode takes the validated saved
-     * selection where there is any. Whichever selection is reached, the patches' own
-     * availability for the install target has the final say.
+     * patches with the bundle defaults alone, while expert mode starts from what is saved. What the
+     * user [picked] in the queue stands over both, short of the patches the bundles no longer have.
+     * Whichever selection is reached, the patches' own availability for the install target has the
+     * final say.
      */
     private suspend fun resolveSelection(
         configurationKey: String,
         bundles: List<PatchBundleInfo.Scoped>,
         allowIncompatible: Boolean,
-        useMount: Boolean,
-        apkArchitecture: ApkArchitecture
+        target: PatchTarget,
+        picked: PickedConfiguration?
     ): ResolvedSelection {
-        val installerType = installerTypeFor(useMount)
-        val patchesByName = bundles.patchesByName()
-        val defaults = bundles
-            .toPatchSelection(allowIncompatible) { _, patch ->
-                patch.defaultSelected(installerType, apkArchitecture)
-            }
-            .filterValues { it.isNotEmpty() }
-            .applyAvailability(installerType, apkArchitecture, patchesByName)
-
-        if (!prefs.useExpertMode.get()) return ResolvedSelection(defaults, selectedByHand = false)
-
-        // Patches added to a bundle since the last run follow their own default, the same rule
-        // the expert screen applies when it merges new patches in
-        val saved = savedConfiguration.selection(
-            configurationKey, bundles, installerType, apkArchitecture, allowIncompatible
-        )
-        if (saved != null && saved.patches.isNotEmpty()) {
-            return ResolvedSelection(
-                saved.patches.applyAvailability(installerType, apkArchitecture, patchesByName),
-                selectedByHand = true
-            )
+        val isExpertMode = prefs.useExpertMode.get()
+        val patches = when {
+            picked != null -> validatePatchSelection(picked.patches, bundles.patchesByName())
+            isExpertMode ->
+                savedConfiguration.selection(configurationKey, bundles, target, allowIncompatible).patches
+            else -> target.defaultsOf(bundles, allowIncompatible)
         }
-
-        return ResolvedSelection(defaults, selectedByHand = true)
+        return ResolvedSelection(target.applyTo(patches, bundles), selectedByHand = isExpertMode || picked != null)
     }
 
     /**
@@ -558,55 +552,6 @@ class BatchPlanResolver(
         ).displayName
 
     /**
-     * Everything one read of an attached archive yields.
-     *
-     * Identity and certificates come from the same read because unpacking a split archive to get
-     * at either of them is the expensive part, and doing it once keeps the two answers consistent.
-     *
-     * @param signatureHashes Empty when the certificates are unreadable, which is not the same as
-     *   null: null means the archive itself could not be opened, so it says nothing about the APK.
-     */
-    private data class AttachedApk(
-        val file: File,
-        val packageName: String?,
-        val version: String,
-        val versionCode: Long?,
-        val signatureHashes: Set<String>?
-    ) {
-        fun asSource() = BatchApkSource.UserFile(
-            file = file,
-            version = version,
-            versionCode = versionCode
-        )
-    }
-
-    private suspend fun readAttachedApk(file: File): AttachedApk? {
-        if (!file.exists()) return null
-
-        // A split archive is not a valid APK, so it is read through its base module, exactly
-        // like the single-app picker does
-        return SplitApkInspector.withRepresentativeApk(
-            source = file,
-            workspace = fs.uiTempDir
-        ) { apk -> readApk(apk, file) }
-    }
-
-    /**
-     * Reads a plain APK, reporting it as [attachedTo] so a split archive is described by its
-     * base entry while the queue keeps working with the archive the user actually attached.
-     */
-    private fun readApk(apk: File, attachedTo: File): AttachedApk {
-        val identity = pm.getApkIdentity(apk)
-        return AttachedApk(
-            file = attachedTo,
-            packageName = identity?.packageName,
-            version = identity?.versionName?.takeUnless { it.isBlank() } ?: UNSPECIFIED_VERSION,
-            versionCode = identity?.versionCode,
-            signatureHashes = pm.getApkFileSignatureHashes(apk)
-        )
-    }
-
-    /**
      * Source priority for unattended runs: the saved original first because it is known to be
      * unpatched and already on disk, then the installed APK when it still looks like the
      * stock app.
@@ -620,7 +565,7 @@ class BatchPlanResolver(
     }
 
     private suspend fun savedOriginalSource(packageName: String): BatchApkSource.SavedOriginal? =
-        originalApkRepository.saved(packageName)?.let { saved ->
+        localApkSources.saved(packageName)?.let { saved ->
             BatchApkSource.SavedOriginal(
                 file = File(saved.filePath),
                 version = saved.version,

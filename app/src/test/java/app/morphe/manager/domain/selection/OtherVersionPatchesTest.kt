@@ -15,8 +15,6 @@ import app.morphe.manager.domain.repository.PatchOptionsRepository
 import app.morphe.manager.domain.repository.PatchSelectionRepository
 import app.morphe.manager.patcher.patch.CompatiblePackage
 import app.morphe.manager.patcher.patch.PatchBundleInfo
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchNamesByUid
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchesLeftOutByUid
 import app.morphe.manager.patcher.patch.PatchInfo
 import app.morphe.patcher.patch.ApkArchitecture
 import app.morphe.patcher.patch.InstallerType
@@ -77,16 +75,16 @@ class OtherVersionPatchesTest {
     private suspend fun save(bundles: List<PatchBundleInfo.Scoped>, vararg selected: String) = configuration.save(
         configurationKey = APP,
         selection = mapOf(SOURCE to selected.toSet()).filterValues { it.isNotEmpty() },
-        scope = setOf(SOURCE),
         options = emptyMap(),
-        seenPatches = bundles.patchNamesByUid(),
-        leftOutPatches = bundles.patchesLeftOutByUid(allowIncompatible = false),
-        otherBuildPatches = emptyMap()
+        sources = bundles.map { it.toRunSource(allowIncompatible = false) }
     )
 
     private suspend fun opened(bundles: List<PatchBundleInfo.Scoped>) = configuration.selection(
-        APP, bundles, InstallerType.STANDARD, ApkArchitecture.UNIVERSAL, allowIncompatible = false
-    )?.patches?.get(SOURCE)
+        APP,
+        bundles,
+        PatchTarget(InstallerType.STANDARD, ApkArchitecture.UNIVERSAL, ignoresRules = false),
+        allowIncompatible = false
+    ).patches[SOURCE]
 
     @Test
     fun `patches a source adds for another version wait for that version`() = runBlocking {

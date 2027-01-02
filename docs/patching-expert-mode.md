@@ -155,7 +155,8 @@ The last entries switch every source at once:
 
 When you are happy with the selection, tap **Patch** at the bottom. If you enabled patches
 from more than one source, Morphe warns you first, mixing sources can cause compatibility
-issues.
+issues. It also points out patches with a required option left empty, as patching stops at the
+first of them.
 
 ### Allow background patching
 

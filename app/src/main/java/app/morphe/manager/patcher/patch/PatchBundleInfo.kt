@@ -10,7 +10,6 @@
 
 package app.morphe.manager.patcher.patch
 
-import app.morphe.manager.util.PatchSelection
 import app.morphe.patcher.patch.FormFactor
 
 /**
@@ -31,6 +30,12 @@ sealed class PatchBundleInfo {
 
     /** The patch list. */
     abstract val patches: List<PatchInfo>
+
+    /**
+     * The version of the patcher the bundle was built for, when the one in this app is older. Nothing can
+     * be patched from it then.
+     */
+    abstract val missingPatcher: String?
 
     /**
      * The apps named by this bundle's own patches, which are the ones it puts on the home screen.
@@ -70,11 +75,7 @@ sealed class PatchBundleInfo {
         override val uid: Int,
         override val enabled: Boolean,
         override val patches: List<PatchInfo>,
-        // Version of morphe-patcher required by this bundle, from Patcher-Version manifest attribute.
-        // Null if the bundle was built before this field was introduced
-        val patcherVersion: String? = null,
-        /** Whether the bundle was built for a newer patcher than the one in this app. */
-        val requiresNewerPatcher: Boolean = false
+        override val missingPatcher: String? = null
     ) : PatchBundleInfo() {
         /**
          * Create a [PatchBundleInfo.Scoped] that only contains information about patches that are relevant for a specific [packageName].
@@ -156,7 +157,8 @@ sealed class PatchBundleInfo {
                 displayName = displayName,
                 signatures = signaturesAcc.takeIf { it.isNotEmpty() },
                 formFactor = formFactor,
-                otherBuildPatches = otherBuildPatches
+                otherBuildPatches = otherBuildPatches,
+                missingPatcher = missingPatcher
             )
         }
     }
@@ -196,7 +198,8 @@ sealed class PatchBundleInfo {
         val displayName: String? = null,
         val signatures: Set<String>? = null,
         val formFactor: FormFactor? = null,
-        val otherBuildPatches: Set<String> = emptySet()
+        val otherBuildPatches: Set<String> = emptySet(),
+        override val missingPatcher: String? = null
     ) : PatchBundleInfo() {
         /**
          * Whether the source stands behind the version it was scoped to: one marking it
@@ -227,32 +230,6 @@ sealed class PatchBundleInfo {
     }
 
     companion object Extensions {
-        inline fun Iterable<Scoped>.toPatchSelection(
-            allowIncompatible: Boolean,
-            condition: (Int, PatchInfo) -> Boolean
-        ): PatchSelection = this.associate { bundle ->
-            val patches =
-                bundle.patchSequence(allowIncompatible)
-                    .mapNotNullTo(mutableSetOf()) { patch ->
-                        patch.name.takeIf {
-                            condition(
-                                bundle.uid,
-                                patch
-                            )
-                        }
-                    }
-
-            bundle.uid to patches
-        }
-
-        /** Per source, every patch it offers, the snapshot a run records as seen. */
-        fun Iterable<Scoped>.patchNamesByUid(): Map<Int, Set<String>> =
-            associate { bundle -> bundle.uid to bundle.patches.mapTo(mutableSetOf()) { it.name } }
-
-        /** Per source, the [Scoped.patchesLeftOut] of a run. */
-        fun Iterable<Scoped>.patchesLeftOutByUid(allowIncompatible: Boolean): Map<Int, Set<String>> =
-            associate { it.uid to it.patchesLeftOut(allowIncompatible) }
-
         /** Per source, every patch it carries now by name. */
         fun Iterable<Scoped>.patchesByName(): Map<Int, Map<String, PatchInfo>> =
             associate { bundle -> bundle.uid to bundle.patches.associateBy { it.name } }

@@ -6,8 +6,6 @@
 package app.morphe.manager.ui.screen
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -49,7 +47,6 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param onOpen Opens a screen the result leads to.
  * @param onChangePatches Goes back to the selection a failed run was started from.
  * @param onOpenGames Opens the mini-games, null where they are turned off.
- * @param onManagerOutdated Gives way to the page on the manager's update, which a newer source waits for.
  */
 @Composable
 fun PatcherScreen(
@@ -62,7 +59,6 @@ fun PatcherScreen(
     onStartTour: () -> Unit,
     onDeclineTour: () -> Unit,
     onOpenGames: (() -> Unit)?,
-    onManagerOutdated: (Screen.ManagerOutdated) -> Unit,
     prefs: PreferencesManager = koinInject()
 ) {
     // Worn by everything the screen shows, its dialogs included, down to the install button
@@ -77,7 +73,6 @@ fun PatcherScreen(
             onStartTour = onStartTour,
             onDeclineTour = onDeclineTour,
             onOpenGames = onOpenGames,
-            onManagerOutdated = onManagerOutdated,
             prefs = prefs
         )
     }
@@ -94,7 +89,6 @@ private fun PatcherScreenContent(
     onStartTour: () -> Unit,
     onDeclineTour: () -> Unit,
     onOpenGames: (() -> Unit)?,
-    onManagerOutdated: (Screen.ManagerOutdated) -> Unit,
     prefs: PreferencesManager
 ) {
     val haptics = LocalHapticFeedback.current
@@ -173,7 +167,7 @@ private fun PatcherScreenContent(
     val patchedApp = PatchedApp(
         packageName = targetInstalledPackage,
         originalPackageName = patcherViewModel.packageName,
-        name = patcherViewModel.exportMetadata?.appName ?: targetInstalledPackage
+        name = patcherViewModel.build?.exportData?.appName ?: targetInstalledPackage
     )
 
     // Re-signing drops the verified web links of the original publisher, worth a word once installed
@@ -209,28 +203,6 @@ private fun PatcherScreenContent(
         )
     }
 
-    // Activity launcher for handling plugin activities or external installs
-    val activityLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = patcherViewModel::handleActivityResult
-    )
-    EventEffect(flow = patcherViewModel.launchActivityFlow) { intent ->
-        activityLauncher.launch(intent)
-    }
-
-    // Activity prompt dialog
-    patcherViewModel.activityPromptDialog?.let { title ->
-        ConfirmDialog(
-            title = title,
-            message = stringResource(R.string.plugin_activity_dialog_body),
-            dismissOnTapBeside = false,
-            primaryText = stringResource(R.string.continue_),
-            isPrimaryDestructive = false,
-            onConfirm = patcherViewModel::allowInteraction,
-            onDismiss = patcherViewModel::rejectInteraction
-        )
-    }
-
     // What the run logged, opened from the result that says how it went
     val runReport = patcherViewModel.runReport
     val showReport: () -> Unit = {
@@ -259,7 +231,7 @@ private fun PatcherScreenContent(
     patcherViewModel.missingPatchWarning?.let { warning ->
         MissingPatchesDialog(
             patchNames = warning.patchNames,
-            onContinue = patcherViewModel::continueWithoutMissingPatches,
+            onContinue = if (warning.leavesNone) null else patcherViewModel::continueWithoutMissingPatches,
             onDismiss = {
                 patcherViewModel.dismissMissingPatchWarning()
                 onBack()
@@ -280,10 +252,6 @@ private fun PatcherScreenContent(
             }
         )
     }
-
-    // Set when a bundle's Patcher-Version is newer than what the manager ships
-    val managerOutdated = patcherViewModel.managerOutdated
-    LaunchedEffect(managerOutdated) { managerOutdated?.let(onManagerOutdated) }
 
     // Battery optimization pre-flight dialog.
     // Shown once when the app is not excluded from battery optimization
@@ -306,14 +274,13 @@ private fun PatcherScreenContent(
 
     if (installPromptsShown) InstallerFlowDialogs(installViewModel)
 
-    val patchSources by patcherViewModel.patchSources.collectAsStateWithLifecycle()
     val patchedAppSummary = PatchedAppSummary(
         // The build as it stands until it is installed, then the app it became
         packageName = targetInstalledPackage,
-        packageInfo = patcherViewModel.patchedPackageInfo.takeIf { installedPackageName == null },
+        packageInfo = patcherViewModel.build?.packageInfo.takeIf { installedPackageName == null },
         version = patcherViewModel.version,
         patchCount = patcherViewModel.patchCount,
-        sources = patchSources
+        sources = patcherViewModel.build?.exportData?.sources.orEmpty()
     )
 
     val autoInstallUnderWay = patcherViewModel.autoInstallPending &&
@@ -382,7 +349,7 @@ private fun PatcherScreenContent(
                                 installViewModel.requestUninstall(packageName, installAfterUninstall = true)
                             },
                             onIgnoreSignatureMismatch = installViewModel::installIgnoringSignatureMismatch,
-                            onOpen = installViewModel::openApp,
+                            onOpen = { installViewModel.openApp() },
                             onShowInstallError = { showFailure(PatcherFailure.INSTALL) },
                             onReopenInstaller = installViewModel::reopenInstaller,
                             onCancelInstall = installViewModel::cancelAwaitingInstall
@@ -401,8 +368,9 @@ private fun PatcherScreenContent(
                         onShareClick = {
                             scope.launch {
                                 // Shared under the name a save would give it, not the working one
-                                val name = patcherViewModel.resolvedExportFileName()
-                                context.shareApks(listOf(patcherViewModel.outputFile)) { name }
+                                context.shareApks(listOf(patcherViewModel.builtFile)) {
+                                    patcherViewModel.exportFileName
+                                }
                             }
                         },
                         isSaving = isSaving,

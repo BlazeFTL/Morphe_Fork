@@ -19,8 +19,7 @@ import kotlin.test.assertEquals
  * out of the queue patched differently than it would have been from the home screen.
  */
 class SelectionMergeTest {
-    private val installer = InstallerType.STANDARD
-    private val architecture = ApkArchitecture.UNIVERSAL
+    private val target = PatchTarget(InstallerType.STANDARD, ApkArchitecture.UNIVERSAL, ignoresRules = false)
 
     private fun patch(name: String, include: Boolean) = PatchInfo(
         name = name,
@@ -43,7 +42,7 @@ class SelectionMergeTest {
     fun `a patch added since the configuration was saved follows its own default`() {
         assertEquals(
             setOf("New default"),
-            newlyAddedDefaults(patches, known, installer, architecture)
+            newlyAddedDefaults(patches, known, target)
         )
     }
 
@@ -53,7 +52,7 @@ class SelectionMergeTest {
 
         assertEquals(
             emptySet(),
-            newlyAddedDefaults(patches, seen, installer, architecture)
+            newlyAddedDefaults(patches, seen, target)
         )
     }
 
@@ -61,7 +60,7 @@ class SelectionMergeTest {
     fun `a source added after the app was configured contributes nothing`() {
         assertEquals(
             emptySet(),
-            newlyAddedDefaults(patches, null, installer, architecture)
+            newlyAddedDefaults(patches, null, target)
         )
     }
 }
@@ -72,8 +71,7 @@ class SelectionMergeTest {
  * to come out of it the same way in either.
  */
 class MergeNewlyAddedTest {
-    private val installer = InstallerType.STANDARD
-    private val architecture = ApkArchitecture.UNIVERSAL
+    private val target = PatchTarget(InstallerType.STANDARD, ApkArchitecture.UNIVERSAL, ignoresRules = false)
 
     private fun patch(name: String, include: Boolean) = PatchInfo(
         name = name,
@@ -105,7 +103,7 @@ class MergeNewlyAddedTest {
         validated: PatchSelection,
         known: Map<Int, Set<String>?> = mapOf(1 to setOf("Old")),
         allowIncompatible: Boolean = false
-    ) = mergeNewlyAdded(bundles, validated, { known[it] }, installer, architecture, allowIncompatible)
+    ) = mergeNewlyAdded(bundles, validated, { known[it] }, target, allowIncompatible)
 
     @Test
     fun `a patch added since the selection was saved joins it`() {

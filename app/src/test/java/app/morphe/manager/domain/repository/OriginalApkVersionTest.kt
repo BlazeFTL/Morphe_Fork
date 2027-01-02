@@ -14,6 +14,7 @@ import app.morphe.manager.data.room.apps.original.OriginalApk
 import app.morphe.manager.domain.apk.ApkSignatureCache
 import app.morphe.manager.domain.apk.PM
 import app.morphe.manager.domain.apk.SavedApkInfo
+import app.morphe.manager.domain.apk.ShadowApkReader
 import app.morphe.manager.domain.apk.splitArchiveOf
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.util.AppCoroutineScope
@@ -40,7 +41,7 @@ private const val PACKAGE = "com.example.app"
  * also comes in a build for each architecture, none of which stands for another.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, shadows = [ShadowApkReader::class])
 class OriginalApkVersionTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val scope = AppCoroutineScope()

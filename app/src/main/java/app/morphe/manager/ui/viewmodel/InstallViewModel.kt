@@ -591,14 +591,16 @@ class InstallViewModel(
         else -> app.getString(R.string.install_app_fail, e.simpleMessage() ?: e.javaClass.simpleName)
     }
 
+    /** Mounts a build of an earlier run, which left [stockApk] for it where it kept no original. */
     fun installSavedMount(
         outputFile: File,
         packageName: String,
-        onPersistApp: suspend (String, InstallType) -> Boolean
+        onPersistApp: suspend (String, InstallType) -> Boolean,
+        stockApk: File? = null
     ) = installMount(
         outputFile = outputFile,
-        inputFile = null,
-        inputIsTemporary = false,
+        inputFile = stockApk,
+        inputIsTemporary = true,
         packageName = packageName,
         onPersistApp = onPersistApp,
         waitForStockInstall = true
@@ -856,8 +858,9 @@ class InstallViewModel(
         installState = InstallState.Ready
     }
 
-    fun openApp() {
-        installedPackageName?.let { pm.launch(it) }
+    /** Opens [packageName], the app just installed unless another is named. */
+    fun openApp(packageName: String? = installedPackageName) {
+        packageName?.let { pm.launch(it) }
     }
 
     fun mountsByDefault(): Boolean = installerManager.mountsByDefault()

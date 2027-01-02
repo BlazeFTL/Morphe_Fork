@@ -31,6 +31,8 @@ import java.io.File
  *        preferred installer whether it is mounted. Null for an APK that belongs to no record.
  * @param builtForMount whether [file] was patched for a root mount, which only works mounted
  *        over [originalPackageName] whatever the record or the preferred installer say.
+ * @param stockApk a copy of the APK [file] was patched from, which a mount restores the stock app
+ *        with where no original is kept, and deletes once it is mounted.
  * @param onPersistApp forwarded to [InstallViewModel.install] or [InstallViewModel.installSavedMount];
  *        runs after a successful install to persist app metadata in the caller's repository, and
  *        returns whether it did.
@@ -45,6 +47,7 @@ data class InstallQueueRequest(
     val originalPackageName: String,
     val installedApp: InstalledApp? = null,
     val builtForMount: Boolean = false,
+    val stockApk: File? = null,
     val onPersistApp: suspend (String, InstallType) -> Boolean,
     val onInstalled: (installedPackageName: String) -> Unit = {},
     val onFailed: (message: String?) -> Unit = {}
@@ -171,7 +174,8 @@ class InstallQueue internal constructor(
             installer.installSavedMount(
                 outputFile = file,
                 packageName = mountPackageName,
-                onPersistApp = next.onPersistApp
+                onPersistApp = next.onPersistApp,
+                stockApk = next.stockApk
             )
         } else {
             installer.install(

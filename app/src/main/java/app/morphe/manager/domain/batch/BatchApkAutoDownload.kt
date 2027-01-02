@@ -45,12 +45,14 @@ internal fun BatchPatchItem.autoDownload(
     allowUnverifiable: Boolean = false
 ): AutoDownload {
     // Fetched APKs are for this device, so none replaces one accepted for another
-    if (selectionEdited || forceVersionMismatch || BatchItemState.FOREIGN_ABI in accepted) return AutoDownload.SKIP
+    val isForOtherDevice = BatchItemState.FOREIGN_ABI in accepted || BatchItemState.NEWER_ANDROID in accepted
+    if (selectionEdited || forceVersionMismatch || isForOtherDevice) return AutoDownload.SKIP
     when (state) {
         BatchItemState.NEEDS_APK,
         BatchItemState.READY,
         BatchItemState.VERSION_MISMATCH,
         BatchItemState.FOREIGN_ABI,
+        BatchItemState.NEWER_ANDROID,
         BatchItemState.SPLIT_ARCHIVE,
         BatchItemState.UNVERIFIED_SIGNATURE -> Unit
         else -> return AutoDownload.SKIP
@@ -66,10 +68,12 @@ internal fun BatchPatchItem.autoDownload(
     // Nothing names a version, so an app that has its APK has nothing to download
     val target = newest?.target ?: return AutoDownload.SKIP
     val comparison = compareVersions(source.version, target.version)
-    if (comparison < 0) return AutoDownload.FETCH
+    val needsNewerAndroid = state == BatchItemState.NEWER_ANDROID
+    // No later version of an app runs on an older Android than this one
+    if (comparison < 0) return if (needsNewerAndroid) AutoDownload.SKIP else AutoDownload.FETCH
     // Going back a version is safe only where nothing installed has to follow
     if (comparison > 0) return when {
-        state != BatchItemState.VERSION_MISMATCH -> AutoDownload.SKIP
+        state != BatchItemState.VERSION_MISMATCH && !needsNewerAndroid -> AutoDownload.SKIP
         useMount -> AutoDownload.STOCK_NEWER
         compareVersions(patchedVersion, target.version) > 0 -> AutoDownload.INSTALL_NEWER
         else -> AutoDownload.FETCH

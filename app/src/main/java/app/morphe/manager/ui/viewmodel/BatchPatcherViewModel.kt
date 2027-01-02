@@ -9,7 +9,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.util.Log
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,12 +20,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.SavedStateHandleSaveableApi
 import androidx.lifecycle.viewmodel.compose.saveable
 import app.morphe.manager.R
-import app.morphe.manager.data.platform.Filesystem
-import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.domain.apk.DownloadedApkFinder
+import app.morphe.manager.domain.apk.GivenApk
 import app.morphe.manager.domain.apk.InstalledApkInfo
 import app.morphe.manager.domain.apk.LocalApkSources
-import app.morphe.manager.domain.apk.PM
+import app.morphe.manager.domain.apk.RunApks
 import app.morphe.manager.domain.apk.SavedApkInfo
 import app.morphe.manager.domain.batch.*
 import app.morphe.manager.domain.bundles.AppVersionCatalog
@@ -55,6 +53,7 @@ import app.morphe.manager.ui.model.PostPatchPrompts
 import app.morphe.manager.ui.model.SourceQuestion
 import app.morphe.manager.ui.model.createApkDownloadHelperRequest
 import app.morphe.manager.ui.model.helperSignatureCheckAvailable
+import app.morphe.manager.ui.model.message
 import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.util.*
 import app.morphe.patcher.patch.compareVersions
@@ -63,7 +62,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * Screen-level wrapper around [BatchPatchCoordinator].
@@ -73,6 +71,7 @@ import java.io.File
  * of the apps is being set up on the screens over it.
  *
  * @param queue The screen it belongs to, which the steps of setting an app up open over.
+ * @param guard Asks what stands against patching before the queue is planned.
  */
 @OptIn(SavedStateHandleSaveableApi::class)
 class BatchPatcherViewModel(
@@ -81,8 +80,8 @@ class BatchPatcherViewModel(
     savedState: SavedStateHandle,
     private val app: Application,
     private val messages: UserMessages,
-    private val fs: Filesystem,
-    private val pm: PM,
+    val guard: RunGuard,
+    private val runApks: RunApks,
     private val coordinator: BatchPatchCoordinator,
     private val workerRepository: WorkerRepository,
     private val installedAppRepository: InstalledAppRepository,
@@ -116,26 +115,40 @@ class BatchPatcherViewModel(
     /** Notification and tour prompts raised once the queue installs or saves an app. */
     val postPatchPrompts = PostPatchPrompts(prefs, updateDelivery, viewModelScope)
 
-    // Whether the queue of this screen was planned, which one the system brought back keeps
-    private var isPlanned by savedState.saveable { mutableStateOf(false) }
+    /**
+     * Whether the queue is the one this screen was opened for, which one the system brought back keeps.
+     * Until then it may still be that of an earlier screen.
+     */
+    var isPlanned by savedState.saveable { mutableStateOf(false) }
+        private set
 
     /**
-     * Adds the apps the screen was opened with to the queue being prepared. A run that has an
-     * outcome is kept for its own apps, and replaced for any others. A screen the system brought
-     * back keeps any run, as retrying one leaves it fewer apps than the screen was opened with.
+     * Adds the apps the screen was opened with to the queue being prepared, unless the [guard] has the
+     * user turn that down. A run that has an outcome is kept for its own apps, and replaced for any
+     * others. A screen the system brought back keeps any run, as retrying one leaves it fewer apps than
+     * the screen was opened with.
      */
     private suspend fun plan() {
         // Two cards can stand for the same install, such as a mount and a renamed build of one
         // app, and the queue lists each install once
         val targets = queue.targets.distinctBy { it.id }
         val current = coordinator.current()
-        val isBack = isPlanned
-        isPlanned = true
-        if (current?.phase == BatchPhase.FINISHED) {
-            if (isBack || (current.hasOutcome && current.targets == targets)) return
-            coordinator.clear()
+        val isKept = when (current?.phase) {
+            BatchPhase.RUNNING -> true
+            BatchPhase.FINISHED -> isPlanned || (current.hasOutcome && current.targets == targets)
+            else -> false
         }
-        coordinator.enqueue(targets)
+        if (isKept) {
+            isPlanned = true
+            return
+        }
+
+        suspend fun enqueue() {
+            isPlanned = true
+            if (current?.phase == BatchPhase.FINISHED) coordinator.clear()
+            coordinator.enqueue(targets)
+        }
+        if (isPlanned) enqueue() else if (!guard.pass(start = ::enqueue)) navigator.closeAll { it == queue }
     }
 
     /**
@@ -608,39 +621,45 @@ class BatchPatcherViewModel(
     override fun confirmPatches() {
         val item = setUpItem ?: return
         val choice = patchChoice ?: return
-        coordinator.updateSelection(item.id, choice.selection, choice.options)
+        coordinator.updateSelection(item.id, choice.selection, choice.options, choice.patchesMissingOptions)
         endSetup()
     }
 
-    /**
-     * Copies the picked APK into the manager's private storage before handing it to the
-     * resolver, because the content URI is not readable once the picker session ends.
-     */
     override fun useApk(uri: Uri?) {
         val item = setUpItem ?: return
         if (uri != null) attachApk(item.id, uri, fetched = false)
     }
 
     /**
-     * Gives [itemId] the APK at [uri]. One [fetched] by the automatic pass is dropped where it leaves
-     * nothing to patch, see [BatchPatchCoordinator.attachFetchedApk].
+     * Gives [itemId] the APK at [uri]. A file no app is patched from leaves it with what it had. One
+     * [fetched] by the automatic pass is also dropped where it leaves nothing to patch, see
+     * [BatchPatchCoordinator.attachFetchedApk].
      */
     private fun attachApk(itemId: String, uri: Uri, fetched: Boolean) {
         viewModelScope.launch {
             apkWork.during {
-                val file = withContext(Dispatchers.IO) { copyToWorkspace(uri) }
-                if (file == null) {
-                    messages.show(R.string.home_invalid_apk_io_error)
-                    return@during
+                val apk = when (val given = runApks.read(uri)) {
+                    is GivenApk.Refused -> {
+                        messages.show(given.message)
+                        return@during
+                    }
+
+                    is GivenApk.Usable -> BatchApkSource.UserFile(
+                        file = given.app.file,
+                        version = given.app.version,
+                        versionCode = given.app.versionCode,
+                        packageName = given.app.packageName,
+                        certificates = given.certificates
+                    )
                 }
                 if (!fetched) {
-                    settleGivenApk(itemId, coordinator.attachApk(itemId, file))
+                    settleGivenApk(itemId, coordinator.attachApk(itemId, apk))
                     return@during
                 }
-                val resolution = coordinator.attachFetchedApk(itemId, file)
+                val resolution = coordinator.attachFetchedApk(itemId, apk)
                 resolution?.join()
                 val item = state.value?.items?.firstOrNull { it.id == itemId }
-                if (resolution?.isCancelled == false && (item?.source as? BatchApkSource.UserFile)?.file != file) {
+                if (resolution?.isCancelled == false && (item?.source as? BatchApkSource.UserFile)?.file != apk.file) {
                     // The automatic pass moves on through the queue, so the message names its app
                     messages.show(R.string.batch_patch_auto_download_kept, item?.appName.orEmpty())
                 } else {
@@ -671,6 +690,7 @@ class BatchPatcherViewModel(
             messages.show(
                 when (item.state) {
                     BatchItemState.FOREIGN_ABI -> R.string.batch_patch_accept_foreign_abi_done
+                    BatchItemState.NEWER_ANDROID -> R.string.batch_patch_accept_newer_android_done
                     BatchItemState.UNVERIFIED_SIGNATURE -> R.string.batch_patch_accept_signature_done
                     else -> R.string.batch_patch_force_version_done
                 }
@@ -678,9 +698,15 @@ class BatchPatcherViewModel(
         }
     }
 
+    /** Opens the page on the update of this app that a source of [item] waits for. */
+    fun showManagerUpdate(item: BatchPatchItem) {
+        val source = item.outdatedFor ?: return
+        navigator.open(Screen.ManagerOutdated(source.uid, source.name, source.missingPatcher.orEmpty()))
+    }
+
     /** Deselects what [item] has picked for other versions of the app, as the editor would. */
     fun deselectOtherVersions(item: BatchPatchItem) =
-        coordinator.updateSelection(item.id, item.selectionForVersion(), item.options)
+        coordinator.updateSelection(item.id, item.selectionForVersion(), item.options, item.patchesMissingOptions)
 
     fun setPolicy(policy: BatchInstallPolicy) = coordinator.setPolicy(policy)
 
@@ -695,11 +721,6 @@ class BatchPatcherViewModel(
 
     private fun markInstallFailed(itemId: String, message: String?) =
         coordinator.markInstallResult(itemId, BatchInstallOutcome.FAILED, message)
-
-    /** Launches an app the summary just installed. */
-    fun openApp(packageName: String) {
-        pm.launch(packageName)
-    }
 
     /** Starts the queue, first fetching the APKs the automatic pass finds missing or behind. */
     fun start() {
@@ -733,7 +754,7 @@ class BatchPatcherViewModel(
     /** Ends the automatic pass with the screen it goes on for, and a run whose results the user is done with. */
     private fun onBack() {
         stopAutoDownload()
-        if (state.value?.phase == BatchPhase.FINISHED) clear()
+        if (isPlanned && state.value?.phase == BatchPhase.FINISHED) clear()
     }
 
     fun retryUnfinished() = coordinator.retryUnfinished()
@@ -755,8 +776,10 @@ class BatchPatcherViewModel(
                 appName = item.shownName,
                 originalPackageName = item.packageName,
                 builtForMount = item.useMount,
+                // The run leaves it behind for this alone
+                stockApk = (item.source as? BatchApkSource.UserFile)?.file?.takeIf { item.useMount },
                 onPersistApp = { packageName, installType ->
-                    persistInstalled(item, packageName, installType)
+                    coordinator.recordInstall(item, packageName, installType)
                 },
                 onInstalled = { installedPackage ->
                     markInstalled(item.id, installedPackage)
@@ -765,32 +788,6 @@ class BatchPatcherViewModel(
                 onFailed = { message -> markInstallFailed(item.id, message) }
             )
         }.toMap()
-
-    /**
-     * Records the [InstallType] of a patched app once it is installed from the summary,
-     * replacing the SAVED record the queue may have written after patching.
-     */
-    private suspend fun persistInstalled(
-        item: BatchPatchItem,
-        installedPackageName: String,
-        installType: InstallType
-    ): Boolean = withContext(Dispatchers.IO) {
-        val build = item.patchedBuild ?: return@withContext false
-        val version = build.exportData.appVersion
-            ?: item.version
-            ?: return@withContext false
-
-        installedAppRepository.recordPatchedBuild(
-            apk = build.file,
-            currentPackageName = installedPackageName,
-            originalPackageName = item.packageName,
-            isClone = item.producesCloneAs(installedPackageName),
-            version = version,
-            installType = installType,
-            patchSelection = item.selection
-        )
-        true
-    }
 
     // Last in the class, as the pass reads state declared all over it
     init {
@@ -848,12 +845,5 @@ class BatchPatcherViewModel(
                 }
             }
         }
-    }
-
-    private fun copyToWorkspace(uri: Uri): File? = try {
-        uri.copyApkInto(fs.uiTempDir, "batch_input", app.contentResolver)
-    } catch (e: Exception) {
-        Log.e(LOG_TAG, "Failed to copy attached APK", e)
-        null
     }
 }

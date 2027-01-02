@@ -9,7 +9,6 @@ import app.morphe.manager.data.room.apps.installed.SelectionPayload
 import app.morphe.manager.domain.selection.PatchSelectionUtils.applyAvailability
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasCustomizedOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasMissingRequiredOptions
-import app.morphe.manager.domain.selection.PatchSelectionUtils.inSourceOrder
 import app.morphe.manager.domain.selection.PatchSelectionUtils.listedWith
 import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToDisable
 import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToEnable
@@ -523,16 +522,6 @@ class PatchSelectionExtensionsTest {
         }
 
         assertEquals(listOf("On", "Universal"), toDisable.map { it.name })
-    }
-
-    @Test
-    fun `a selection follows the order of the sources whatever was ticked first`() {
-        val selection = mapOf(3 to setOf("c"), 9 to setOf("gone"), 1 to setOf("a"), 2 to setOf("b"))
-
-        val ordered = selection.inSourceOrder(listOf(2, 1, 4, 3))
-
-        assertEquals(listOf(2, 1, 3, 9), ordered.keys.toList())
-        assertEquals(selection, ordered)
     }
 
     private companion object {

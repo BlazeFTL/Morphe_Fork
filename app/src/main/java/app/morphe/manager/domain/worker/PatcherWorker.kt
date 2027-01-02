@@ -21,18 +21,16 @@ import androidx.work.workDataOf
 import app.morphe.manager.ManagerApplication
 import app.morphe.manager.R
 import app.morphe.manager.data.platform.Filesystem
-import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.domain.apk.ApkArchitectureResolver
 import app.morphe.manager.domain.apk.PM
 import app.morphe.manager.domain.apk.SelectedApp
 import app.morphe.manager.domain.installer.InstallerManager
-import app.morphe.manager.domain.installer.RootInstaller
 import app.morphe.manager.domain.manager.KeystoreManager
 import app.morphe.manager.domain.manager.PreferencesManager
-import app.morphe.manager.domain.repository.InstalledAppRepository
 import app.morphe.manager.domain.repository.OriginalApkRepository
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.selection.PatchSelectionUtils.restrictTo
+import app.morphe.manager.domain.selection.PatchSelectionUtils.sanitizeForPatcher
 import app.morphe.manager.notification.CompletionSound
 import app.morphe.manager.notification.OngoingContent
 import app.morphe.manager.notification.PatchingNotifications
@@ -55,7 +53,6 @@ import app.morphe.manager.util.*
 import app.morphe.patcher.apk.SplitArchive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.file.Files
@@ -71,9 +68,7 @@ class PatcherWorker(
     private val keystoreManager: KeystoreManager,
     private val pm: PM,
     private val fs: Filesystem,
-    private val installedAppRepository: InstalledAppRepository,
     private val originalApkRepository: OriginalApkRepository,
-    private val rootInstaller: RootInstaller,
     private val installerManager: InstallerManager,
     private val patchBundleRepository: PatchBundleRepository,
     private val patcherProcesses: PatcherProcesses,
@@ -94,7 +89,6 @@ class PatcherWorker(
          * so anything reported by the previous attempt has to be discarded rather than counted twice.
          */
         val onPatchingRestarted: suspend () -> Unit,
-        val setInputFile: suspend (File, Boolean, Boolean) -> Unit,
         val onProgress: ProgressEventHandler,
         /** How far the patcher got with the work it does besides executing patches. */
         val onTaskProgress: TaskProgressHandler,
@@ -200,12 +194,10 @@ class PatcherWorker(
                     Log.d(LOG_TAG, "Acquired wakelock.")
                 }
 
-        lateinit var args: Args
-        var patchingSucceeded = false
         // Shown over the work the run is part of, which gets the notification back once it is done
         val hold = foregroundWork.hold(progress).also { ongoing = it }
-        val result = try {
-            args = workerRepository.claimInput(this)
+        return try {
+            val args = workerRepository.claimInput(this)
             queueLabel = args.queuePosition?.let { [position, total] ->
                 applicationContext.getString(
                     R.string.batch_patch_progress_counter,
@@ -213,36 +205,29 @@ class PatcherWorker(
                     total.toString()
                 )
             }
-            runPatcher(args).also { if (it == Result.success()) patchingSucceeded = true }
+            runPatcher(args)
         } finally {
             wakeLock.release()
             // Patching is over, so its Live Update ends here: the notification goes back to the work
             // around the run, or away with the last of it
             hold.close()
         }
-
-        // A mount can still restore the stock app from it, the install flow deletes it after mounting
-        if (patchingSucceeded && !args.useMount) {
-            (args.input as? SelectedApp.Local)?.takeIf { it.temporary }?.file?.delete()
-        }
-
-        return result
     }
 
     private suspend fun runPatcher(args: Args): Result {
         val reports = RunReports(args, showPatchNames = prefs.useExpertMode.get())
         val patchedApk = fs.tempDir.resolve("patched.apk")
         val output = File(args.output)
-        var unmounted = false
+        var originalKept = false
         var succeeded = false
         var autoInstallPending = false
 
         return try {
-            unmounted = unmountForInput(args)
-            val inputFile = resolveInput(args)
             keystoreManager.preloadSigner()
 
-            val elapsed = patch(args, inputFile, patchedApk, reports)
+            val elapsed = patch(args, patchedApk, reports) { mergedApk ->
+                originalKept = keepMergedApk(args, mergedApk)
+            }
 
             reports.onSigning()
             val signTime = measureTime {
@@ -259,17 +244,12 @@ class PatcherWorker(
             val outputPackageName = pm.getPackageInfo(output)?.packageName ?: args.packageName
             autoInstallPending = installerManager.autoInstallAllowed(outputPackageName, mount = args.useMount)
             succeeded = true
-            Result.success()
+            Result.success(workDataOf(ORIGINAL_KEPT_KEY to originalKept))
         } catch (e: Exception) {
             val message = failureMessage(e, args.logger)
             reports.onProgress(state = State.FAILED, message = message)
             Result.failure(workDataOf(FAILURE_MESSAGE_KEY to message.truncateForWorkData()))
         } finally {
-            // Unmounted only to read the stock APK, so a run that produced nothing puts the patched one back
-            if (unmounted && !succeeded) withContext(NonCancellable) {
-                runCatching { rootInstaller.mount(args.packageName) }
-                    .onFailure { Log.w(LOG_TAG, "Failed to mount ${args.packageName} again".logFmt(), it) }
-            }
             if (!patchedApk.delete() && patchedApk.exists()) {
                 Log.w(LOG_TAG, "Failed to delete temporary patched APK: ${patchedApk.absolutePath}".logFmt())
             }
@@ -288,29 +268,17 @@ class PatcherWorker(
         }
     }
 
-    /** Takes a mounted build off the stock app the run reads its input from. Returns whether there was one. */
-    private suspend fun unmountForInput(args: Args): Boolean {
-        val mounted = args.input is SelectedApp.Installed &&
-                installedAppRepository.get(args.packageName)?.installType == InstallType.MOUNT
-        if (mounted) rootInstaller.unmount(args.packageName, recompile = false)
-        return mounted
-    }
-
-    /** The APK or split archive the run patches, which the screen is told of. */
-    private suspend fun resolveInput(args: Args): File = when (val selectedApp = args.input) {
-        is SelectedApp.Local -> selectedApp.file.also { file ->
-            args.setInputFile(file, SplitArchive.isSplitArchive(file), false)
-        }
-
-        is SelectedApp.Installed -> {
-            val sourceDir = pm.getPackageInfo(selectedApp.packageName)?.applicationInfo?.sourceDir
-                ?: error("${selectedApp.packageName} is no longer installed")
-            File(sourceDir).also { args.setInputFile(it, false, false) }
-        }
-    }
-
-    /** Patches [inputFile] into [patchedApk], on ART where the JVM is not to be had. Returns how long it took. */
-    private suspend fun patch(args: Args, inputFile: File, patchedApk: File, reports: RunReports): Duration {
+    /**
+     * Patches the input into [patchedApk], on ART where the JVM is not to be had. Returns how long it
+     * took. An APK merged from a split archive goes to [onMergedApk].
+     */
+    private suspend fun patch(
+        args: Args,
+        patchedApk: File,
+        reports: RunReports,
+        onMergedApk: suspend (File) -> Unit
+    ): Duration {
+        val inputFile = args.input.file
         val vm = patcherProcesses.preferredVm()
         val stripNativeLibs = prefs.stripUnusedNativeLibs.get()
 
@@ -323,23 +291,20 @@ class PatcherWorker(
                 input = inputFile,
                 isSplit = SplitArchive.isSplitArchive(inputFile),
                 // The architecture the patches were selected against, worth a line of its own now
-                // that a patch can declare itself unavailable for the one the input carries. Read
-                // from the app rather than from [inputFile], which for an installed one is the base
-                // APK alone and says nothing about the split its native libraries live in
-                architecture = ApkArchitectureResolver.resolve(args.input, pm),
+                // that a patch can declare itself unavailable for the one the input carries
+                architecture = ApkArchitectureResolver.resolve(inputFile),
                 patchCount = reports.totalPatches
             )
         )
         args.patchSources.forEach { args.logger.info(PatchRunLog.source(it)) }
 
-        val options = args.options.restrictTo(args.selectedPatches)
+        val options = args.options.restrictTo(args.selectedPatches).sanitizeForPatcher()
         val patchFiles = patchBundleRepository.awaitPatchFiles()
 
         // A mount keeps the archive instead: the stock app it restores has to carry the original
         // signatures, which no longer verify on the merged APK. An archive with OBB files is kept
         // too, as the runtime does not hand over a merged APK that lacks them
-        val onMergedApkReady: (suspend (File) -> Unit)? =
-            if (args.useMount) null else { mergedFile -> keepMergedApk(args, mergedFile) }
+        val onMergedApkReady = onMergedApk.takeUnless { args.useMount }
 
         suspend fun patchOn(vm: PatcherVm): Duration {
             args.logger.info(PatchRunLog.runtime(vm, patcherProcesses.heapLimitMb(vm)))
@@ -375,20 +340,18 @@ class PatcherWorker(
     /**
      * Saves the APK a split archive was merged into directly to originalApksDir, so it is used for
      * repatching instead of the archive. The runtime is done with the file by then, so it is moved
-     * rather than copied.
+     * rather than copied. Returns whether it was saved.
      */
-    private suspend fun keepMergedApk(args: Args, mergedFile: File) {
+    private suspend fun keepMergedApk(args: Args, mergedFile: File): Boolean {
         val version = pm.getPackageInfo(mergedFile)?.versionName
             ?.takeUnless { it.isBlank() }
             ?: args.input.version
-            ?: "unknown"
-        val savedFile = originalApkRepository.saveOriginalApk(
+        return originalApkRepository.saveOriginalApk(
             packageName = args.packageName,
             version = version,
             sourceFile = mergedFile,
             moveSource = true
-        )
-        args.setInputFile(savedFile ?: mergedFile, true, true)
+        ) != null
     }
 
     /** What the user is told of the run that ended with [e], which is thrown on when it was canceled. */
@@ -504,5 +467,11 @@ class PatcherWorker(
 
         /** What a failed run failed on, in the output data of the work. */
         const val FAILURE_MESSAGE_KEY = "failure_message"
+
+        /**
+         * Whether the APK merged from a split archive was saved as the original, in the output data of
+         * the work. Anything else is left for whoever started the run to save.
+         */
+        const val ORIGINAL_KEPT_KEY = "original_kept"
     }
 }

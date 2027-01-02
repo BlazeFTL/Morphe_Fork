@@ -8,7 +8,6 @@ package app.morphe.manager.ui.viewmodel
 import android.app.Application
 import android.content.*
 import android.net.Uri
-import android.os.Build
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,7 +28,6 @@ import app.morphe.manager.domain.selection.appliedPatches
 import app.morphe.manager.network.dto.AppUpdateCheck
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.notification.reportingFailure
-import app.morphe.manager.patcher.patch.*
 import app.morphe.manager.ui.model.*
 import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.util.*
@@ -97,14 +95,8 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
     private val contentResolver: ContentResolver = app.contentResolver
 
-    /** Android 11 kills the app process after granting the "install apps" permission. */
-    private val android11BugActive get() = Build.VERSION.SDK_INT == Build.VERSION_CODES.R && !pm.canInstallPackages()
-
     var updatedManagerVersion: String? by mutableStateOf(null)
         private set
-
-    /** Set while the user is told what granting the permission costs, see [android11BugActive]. */
-    var showAndroid11Dialog by mutableStateOf(false)
 
     /**
      * Opens a file another app handed over. Messengers rename what they pass on, so a patch source is
@@ -266,7 +258,7 @@ class HomeViewModel(
      * selection, so it opens as it is and says so instead of swapping the apps.
      */
     fun openBatchQueue(targets: List<BatchTarget>) {
-        if (!canStartPatching() || targets.isEmpty()) return
+        if (!sourcesLoaded() || targets.isEmpty()) return
         if (batchPatchCoordinator.isRunning) messages.show(R.string.batch_patch_in_progress)
         navigator.open(Screen.BatchPatcher(targets))
     }
@@ -288,7 +280,7 @@ class HomeViewModel(
      * left alone, as its patched APKs are only installed from its own screen.
      */
     fun addToBatchQueue(item: HomeAppItem) {
-        if (!canStartPatching()) return
+        if (!sourcesLoaded()) return
         val target = item.batchTarget()
         val run = batchRun.value
         when {
@@ -350,7 +342,6 @@ class HomeViewModel(
     private fun openFromOutside(screen: Screen) {
         navigator.makeWay()
         patchFlow.cancel()
-        showAndroid11Dialog = false
         navigator.open(screen)
     }
 
@@ -431,16 +422,6 @@ class HomeViewModel(
         return false
     }
 
-    /** Whether a patch flow can start, saying or asking what stands in its way where it cannot. */
-    private fun canStartPatching(): Boolean {
-        if (!sourcesLoaded()) return false
-        if (android11BugActive) {
-            showAndroid11Dialog = true
-            return false
-        }
-        return true
-    }
-
     /** Opens the information of an installed app, even while the sources update, or patches one not installed yet. */
     fun handleAppClick(item: HomeAppItem) {
         val installedApp = item.installedApp
@@ -455,7 +436,7 @@ class HomeViewModel(
         val installedApp = item.installedApp
         when {
             installedApp != null -> repatch(installedApp)
-            canStartPatching() -> patchFlow.start(item.packageName)
+            sourcesLoaded() -> patchFlow.start(item.packageName)
         }
     }
 
@@ -464,7 +445,7 @@ class HomeViewModel(
      * started then would have no versions to offer.
      */
     fun repatch(app: InstalledApp) {
-        if (canStartPatching()) patchFlow.repatch(app)
+        if (sourcesLoaded()) patchFlow.repatch(app)
     }
 
     /** Starts patching an app the home screen does not list, under [title]. */

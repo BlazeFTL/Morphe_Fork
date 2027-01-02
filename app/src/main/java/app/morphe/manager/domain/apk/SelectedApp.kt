@@ -14,25 +14,18 @@ import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 import java.io.File
 
-sealed interface SelectedApp : Parcelable {
-    val packageName: String
-    val version: String?
-    val versionCode: Long?
-
-    @Parcelize
-    data class Local(
-        override val packageName: String,
-        override val version: String,
-        override val versionCode: Long? = null,
-        val file: File,
-        val temporary: Boolean,
-        val fromInstalledDevice: Boolean = false
-    ) : SelectedApp
-
-    @Parcelize
-    data class Installed(
-        override val packageName: String,
-        override val version: String,
-        override val versionCode: Long? = null
-    ) : SelectedApp
-}
+/**
+ * The APK or split archive a run patches, with the app it is of.
+ *
+ * @param temporary Whether [file] is a copy made for the run, which whoever has the run deletes.
+ * @param fromInstalledDevice Whether [file] is a copy of the app as it is installed here.
+ */
+@Parcelize
+data class SelectedApp(
+    val packageName: String,
+    val version: String,
+    val versionCode: Long? = null,
+    val file: File,
+    val temporary: Boolean,
+    val fromInstalledDevice: Boolean = false
+) : Parcelable

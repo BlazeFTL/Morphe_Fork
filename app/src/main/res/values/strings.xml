@@ -414,6 +414,9 @@ Choose where to take its APK from"</string>
     <string name="expert_mode_patch_required_by_patches">Applied anyway, required by %s</string>
     <string name="expert_mode_patch_unavailable_for_installer">Not available for the selected install target</string>
     <string name="expert_mode_patch_unavailable_for_architecture">Needs an APK built for %s</string>
+    <string name="expert_mode_missing_options_title">Required options are empty</string>
+    <string name="expert_mode_missing_options_description">These patches need a value to work with, and patching stops at the first one without it</string>
+    <string name="expert_mode_missing_options_fill_in">Fill in</string>
     <string name="expert_mode_multiple_sources_warning_title">Multiple patch sources selected</string>
     <string name="expert_mode_multiple_sources_warning_conflict">Patches from different sources are not made to work together and may conflict or break the app</string>
 
@@ -438,6 +441,11 @@ For the best results, this app recommends patching a &lt;b&gt;full APK&lt;/b&gt;
     <string name="home_foreign_abi_warning_message">"This APK only has native code for &lt;b&gt;%1$s&lt;/b&gt;, which this device (&lt;b&gt;%2$s&lt;/b&gt;) cannot run.
 
 The patched app will not install here. Pick an APK built for this device instead"</string>
+    <string name="home_newer_android_warning_title">APK for a newer Android</string>
+    <!-- "%1$s" and "%2$s" are Android versions, such as 14 -->
+    <string name="home_newer_android_warning_message">"This APK needs &lt;b&gt;Android %1$s&lt;/b&gt; or newer, while this device has &lt;b&gt;Android %2$s&lt;/b&gt;.
+
+The patched app will not install here, unless a patch lowers what it needs. Pick an older version instead"</string>
     <string name="home_dialog_unsupported_version_experimental_label">Experimental</string>
     <string name="home_dialog_unsupported_version_experimental_description">This version has experimental support and may be unstable or incomplete</string>
     <string name="morphe_experimental_app_version_dialog_message">"This version of &lt;b>%s&lt;/b> has early experimental support.
@@ -544,6 +552,10 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_wrong_package">The attached file belongs to %s</string>
     <string name="batch_patch_version_mismatch">Version %s is not supported by the patches</string>
     <string name="batch_patch_foreign_abi">This APK is built for %s, which this device cannot run</string>
+    <!-- "%s" is an Android version, such as 14 -->
+    <string name="batch_patch_newer_android">This APK needs Android %s or newer</string>
+    <!-- "%s" is the name of a patch source. The button beside it reads "Update Morphe" -->
+    <string name="batch_patch_outdated_manager">The source %s needs a newer version of Morphe</string>
     <string name="batch_patch_split_archive">This is a split APK, while the patches work best with a full one</string>
     <string name="batch_patch_source_saved">Saved original</string>
     <string name="batch_patch_source_installed">Installed app</string>
@@ -553,6 +565,7 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_force_version_done">Queued anyway, the app may break</string>
     <string name="batch_patch_accept_signature_done">Queued anyway, APK not verified</string>
     <string name="batch_patch_accept_foreign_abi_done">Queued anyway, APK for another device</string>
+    <string name="batch_patch_accept_newer_android_done">Queued anyway, APK for a newer Android</string>
     <string name="batch_patch_apk_selected">APK selected</string>
     <string name="batch_patch_auto_download_stopped">Automatic APK downloads stopped</string>
     <string name="batch_patch_auto_download_stop">Stop downloads</string>
@@ -563,6 +576,8 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_auto_skip_install_newer">Not downloaded automatically, as the patched app on this device is newer and Android cannot install an older version over it</string>
     <string name="batch_patch_edit_patches">Choose patches</string>
     <string name="batch_patch_state_no_apk">No APK</string>
+    <!-- Badge on a queued app whose APK needs a newer Android than the device has -->
+    <string name="batch_patch_state_newer_android">Newer Android</string>
     <string name="batch_patch_state_no_patches">No patches</string>
     <string name="batch_patch_state_no_selection">None selected</string>
     <string name="batch_patch_no_selection">None of the available patches is selected</string>
@@ -765,6 +780,7 @@ Uninstalling will permanently erase all app data"</string>
     <string name="batch_patch_option_paths_skipped">Patch option files are missing and will be skipped: %1$s</string>
     <string name="patcher_missing_patches_title">Some patches are gone</string>
     <string name="patcher_missing_patches_description">The saved selection for this app names patches that no enabled source offers anymore. Continuing patches the app without them</string>
+    <string name="patcher_missing_patches_none_left">No enabled source offers any of the patches picked for this app anymore, so there is nothing to patch it with</string>
     <string name="patcher_missing_patches_label">No longer offered</string>
     <string name="patcher_option_paths_gone_title">Patch option files are missing</string>
     <string name="patcher_option_paths_gone_description">One or more patch options point to files that are no longer there. Remove the paths to patch without them, or put the files back and try again</string>
@@ -840,7 +856,6 @@ Uninstalling will permanently erase all app data"</string>
     <!-- Patcher Screen - Other hidden strings -->
     <string name="applying_patches">Applying patches</string>
     <string name="failed_to_execute_patch">Failed to apply %s</string>
-    <string name="plugin_activity_dialog_body">User interaction is required in order to proceed with this plugin</string>
     <string name="patcher_process_killed_message">The system stopped the patcher before it finished, usually to free memory. Close other apps and try again</string>
     <!-- Shown once Morphe is back after it was closed in the middle of patching, for a reason other than low memory. -->
     <string name="patcher_interrupted_message">Morphe was closed before patching finished. Try again</string>

@@ -7,12 +7,14 @@ package app.morphe.manager.domain.apk
 
 import android.os.Build
 import app.morphe.manager.patcher.patch.BundleAppMetadata
+import app.morphe.patcher.apk.ApkManifest
 import app.morphe.patcher.apk.SplitArchive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * What is wrong with [file], the APK or split archive to patch an app from, in the order the user is
@@ -41,6 +43,12 @@ internal fun apkFileProblems(
     val foreignAbis = ApkArchitectureResolver.abisForeignToDevice(file)
     if (foreignAbis.isNotEmpty()) emit(ApkProblem.ForeignAbi(foreignAbis, Build.SUPPORTED_ABIS.toList()))
 
+    // The same goes for a version of Android the device does not have, which a patch may still lower
+    val minSdk = minSdkOf(file)
+    if (minSdk != null && minSdk > Build.VERSION.SDK_INT) {
+        emit(ApkProblem.NewerAndroid(minSdk, Build.VERSION.SDK_INT))
+    }
+
     // The rest was settled when the file was picked, and the signature of a copy merged or stripped
     // since no longer verifies
     if (isSaved) return@flow
@@ -51,6 +59,15 @@ internal fun apkFileProblems(
     }
 
     apkSignatureProblem(Build.VERSION.SDK_INT, metadata?.signatures) { certificates() }?.let { emit(it) }
+}
+
+/** The lowest Android API level [file] runs on, null where it declares none or cannot be read. */
+private suspend fun minSdkOf(file: File): Int? = withContext(Dispatchers.IO) {
+    try {
+        ApkManifest.of(file).minSdkVersion
+    } catch (_: IOException) {
+        null
+    }
 }
 
 /**

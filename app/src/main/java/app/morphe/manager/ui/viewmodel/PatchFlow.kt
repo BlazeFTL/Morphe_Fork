@@ -9,7 +9,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.os.StatFs
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,7 +23,6 @@ import app.morphe.manager.domain.installer.InstallerManager
 import app.morphe.manager.domain.manager.*
 import app.morphe.manager.domain.repository.*
 import app.morphe.manager.domain.selection.PatchSelectionUtils.restrictTo
-import app.morphe.manager.domain.selection.PatchSelectionUtils.sanitizeForPatcher
 import app.morphe.manager.domain.selection.PickedConfiguration
 import app.morphe.manager.domain.selection.RunPlan
 import app.morphe.manager.domain.selection.RunPlanner
@@ -34,13 +32,11 @@ import app.morphe.manager.domain.selection.appliedPatches
 import app.morphe.manager.domain.selection.patchDeclaresPackageName
 import app.morphe.manager.domain.selection.pendingConfigurationKey
 import app.morphe.manager.domain.selection.selectsRename
+import app.morphe.manager.domain.selection.toRunSource
 import app.morphe.manager.domain.worker.PatcherWorker
 import app.morphe.manager.domain.worker.WorkerRepository
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.patcher.patch.*
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.otherBuildPatchesByUid
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchNamesByUid
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchesLeftOutByUid
 import app.morphe.manager.patcher.runtime.PatcherProcesses
 import app.morphe.manager.ui.model.*
 import app.morphe.manager.ui.model.navigation.PatcherInput
@@ -48,23 +44,7 @@ import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.util.*
 import app.morphe.patcher.patch.AppTarget
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.firstOrNull
-
-/** Free storage below which patching is warned against before it starts. */
-const val LOW_DISK_SPACE_THRESHOLD_BYTES = 1_000_000_000L
-
-/** A question of the patch flow that stands over the screen it came up on, see [PatchFlow.question]. */
-sealed interface PatchFlowQuestion {
-    /** Whether to patch with only [freeBytes] of storage left. */
-    data class LowDiskSpace(val freeBytes: Long) : PatchFlowQuestion
-
-    /** Whether to update the sources first, as an update is out for one of them. */
-    data object OutdatedPatches : PatchFlowQuestion
-
-    /** Whether to mount the build or install it, which decides the patches that apply. */
-    data object InstallMode : PatchFlowQuestion
-}
 
 /**
  * What the patch flow knows of the run it sets up, from the app it was started for to where an
@@ -131,11 +111,13 @@ class PatchFlow(
     private val workerRepository: WorkerRepository,
     private val downloadUrlResolver: DownloadUrlResolver,
     private val localApkSources: LocalApkSources,
-    private val apks: PatchFlowApks,
-    private val compatibleVersions: StateFlow<Map<String, List<BundledAppTarget>>?>,
+    private val apks: RunApks,
+    private val versionCatalog: AppVersionCatalog,
     private val selectionSetRepository: SelectionSetRepository,
     private val patcherProcesses: PatcherProcesses,
     private val runPlanner: RunPlanner,
+    /** Asks what is to be settled before a run is set up, over the screen it is started from. */
+    val guard: RunGuard,
     downloadedApkFinder: DownloadedApkFinder
 ) : RunSetup {
     private val steps = RunSteps(navigator, queue = null, onLeft = ::cancel)
@@ -153,10 +135,10 @@ class PatchFlow(
         private set
 
     /**
-     * What is asked over the screen the run is at. It stays up until the run has moved on, so it is
-     * not answered twice in the meantime.
+     * Whether the user is asked to mount the build or install it, which decides the patches that apply.
+     * That stays up until the run has moved on, so it is not answered twice in the meantime.
      */
-    var question by mutableStateOf<PatchFlowQuestion?>(null)
+    var asksInstallMode by mutableStateOf(false)
         private set
 
     override val downloadedApk = DownloadedApkLookup(downloadedApkFinder) { apk ->
@@ -174,9 +156,6 @@ class PatchFlow(
     // What is wrong with the held APK that the user chose to patch it despite
     private var acceptedProblems = emptySet<ApkProblem>()
 
-    // The patching held back by a question until the user answers it
-    private var pendingPatchAction: (suspend () -> Unit)? = null
-
     // The step the run is moving on with. The screen that started it stays up until the next one
     // takes its place, so it is not answered twice in the meantime
     private var stepJob: Job? = null
@@ -188,7 +167,7 @@ class PatchFlow(
     private var downloadRedirectJob: Job? = null
 
     // The file picked last, with the icon and label read from it
-    private var pickedApk: ApkLoadResult.Success? = null
+    private var pickedApk: GivenApk.Usable? = null
 
     private val appMetadata get() = patchBundleRepository.appMetadata.value
 
@@ -208,26 +187,30 @@ class PatchFlow(
         packageName: String,
         repatchedPackageName: String? = null,
         patchedFrom: Set<Int> = emptySet()
-    ) = startAfresh {
+    ) = startAfresh(packageName) {
         session = sessionFor(packageName, repatchedPackageName, patchedFrom)
-        // Started while the user picks the APK and patches, so patching does not wait for it
-        patcherProcesses.startAhead()
-
-        guardPatching { findApk(packageName) }
+        findApk(packageName)
     }
 
     /**
      * Starts setting a run up with [start], in place of the one being set up. The patcher works on one
      * app at a time and a run started meanwhile would end the one under way, so it is refused instead.
+     *
+     * @param packageName The app to patch, null for one only its APK tells.
      */
-    private fun startAfresh(start: suspend () -> Unit) {
+    private fun startAfresh(packageName: String? = null, start: suspend () -> Unit) {
         // A run still on its way to a screen gives way, or it would go on in the session of this one
         cancel()
         moveOn {
             when {
                 batchPatchCoordinator.isRunning -> messages.show(R.string.batch_patch_in_progress)
                 workerRepository.isActive<PatcherWorker>() -> messages.show(R.string.patcher_in_progress)
-                else -> start()
+                // What is known of the run is read only now, as the user may have the sources updated first
+                else -> guard.pass(packageName) {
+                    // Started while the user picks the APK and patches, so patching does not wait for it
+                    patcherProcesses.startAhead()
+                    start()
+                }
             }
         }
     }
@@ -245,11 +228,12 @@ class PatchFlow(
         ?: pickedApk?.takeIf { it.app.packageName == packageName }?.label
         ?: KnownApps.getAppName(packageName)
 
-    /** Every version the sources cover for [packageName], none while they are being read. */
-    private fun versionsOf(packageName: String) = compatibleVersions.value?.get(packageName).orEmpty()
+    /** Every version the sources cover for [packageName]. */
+    private suspend fun versionsOf(packageName: String) =
+        versionCatalog.loadedCompatibleVersions()[packageName].orEmpty()
 
     /** A fresh run for [packageName], seeded from the current bundle data. */
-    private fun sessionFor(
+    private suspend fun sessionFor(
         packageName: String,
         repatchedPackageName: String? = null,
         patchedFrom: Set<Int> = emptySet()
@@ -288,11 +272,13 @@ class PatchFlow(
 
     /** Opens [step] in place of those the run went through so far. */
     private fun advanceTo(step: Screen.RunStep) {
-        question = null
+        asksInstallMode = false
         steps.advanceTo(step, origin = session?.origin ?: Screen.Home)
     }
 
     private suspend fun findApk(packageName: String) {
+        patchBundleRepository.sourceForNewerManager(packageName)?.let { return tellManagerOutdated(it) }
+
         // Check if every declared version is incompatible with the current device SDK
         val versions = versionsOf(packageName).offered()
         val allIncompatible = versions.isNotEmpty() && versions.none { it.installableOnDevice() }
@@ -316,8 +302,21 @@ class PatchFlow(
         findApkOnDevice(packageName)
     }
 
+    /**
+     * Tells that [source] waits for a newer version of this app. The run stays at its screen, where
+     * something else can be picked, and is over where it has none open yet.
+     */
+    private fun tellManagerOutdated(source: PatchBundleInfo) {
+        asksInstallMode = false
+        if (steps.isEmpty) endRun()
+        navigator.open(Screen.ManagerOutdated(source.uid, source.name, source.missingPatcher.orEmpty()))
+    }
+
     /** Asks which of [choices] to patch [packageName] from. */
-    private fun askForSource(packageName: String, choices: List<Pair<PatchBundleInfo.Scoped, Set<String>>>) {
+    private suspend fun askForSource(
+        packageName: String,
+        choices: List<Pair<PatchBundleInfo.Scoped, Set<String>>>
+    ) {
         sourceQuestion = SourceQuestion(
             packageName = packageName,
             appName = session?.appName ?: appNameFor(packageName),
@@ -335,6 +334,9 @@ class PatchFlow(
     override fun chooseSource(bundleUid: Int, rememberChoice: Boolean) = moveOn {
         val question = sourceQuestion ?: return@moveOn
         val packageName = question.packageName
+        patchBundleRepository.sourceForNewerManager(packageName, bundleUid)?.let {
+            return@moveOn tellManagerOutdated(it)
+        }
 
         // Settles the question for good rather than for this run: the sources turned down here
         // stop being offered for this app, so there is nothing left to ask next time.
@@ -415,23 +417,15 @@ class PatchFlow(
         session = session?.copy(selectedVersion = version, versionPicked = true)
     }
 
-    /**
-     * Takes the APK of the installed app.
-     * For single APKs: copies to a temp file. For split APKs: packs into a temp .apks archive.
-     * The source is NOT saved to the original-APK repository.
-     */
     override fun useInstalledApk() {
         val packageName = session?.packageName ?: return
         val installed = session?.installedApk ?: return
-        takeApk({ copyOfInstalled(packageName, installed) }) { app ->
-            // Skip signature check: the installed APK may already be patched with our key
-            startPatchingInPatchMode(app)
-        }
+        takeApk { copyOfInstalled(packageName, installed) }
     }
 
     /** The APK [info] describes of the installed [packageName], null where it could not be copied. */
-    private suspend fun copyOfInstalled(packageName: String, info: InstalledApkInfo): SelectedApp.Local? = try {
-        withContext(Dispatchers.IO) { apks.copyInstalled(packageName, info) }
+    private suspend fun copyOfInstalled(packageName: String, info: InstalledApkInfo): SelectedApp? = try {
+        apks.copyInstalled(packageName, info)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -441,20 +435,17 @@ class PatchFlow(
     }
 
     /**
-     * Gives the run the APK [load] gets, in place of one it had, and goes on with it as [proceed]
-     * does, with the flow showing as busy meanwhile. Where [load] gets none, having told the user
-     * why, the run is back at the screen the APK was asked for on, or over without one.
+     * Gives the run the APK [load] gets, in place of one it had, and goes on with it, with the flow
+     * showing as busy meanwhile. Where [load] gets none, having told the user why, the run is back at
+     * the screen the APK was asked for on, or over without one.
      */
-    private fun takeApk(
-        load: suspend () -> SelectedApp.Local?,
-        proceed: suspend (SelectedApp.Local) -> Unit
-    ) {
+    private fun takeApk(load: suspend () -> SelectedApp?) {
         apkJob = scope.launch {
             apkWork.during {
                 val app = load()
                 if (app != null) {
                     hold(app)
-                    proceed(app)
+                    processSelectedApp(app)
                 } else if (steps.isEmpty) {
                     endRun()
                 }
@@ -476,10 +467,10 @@ class PatchFlow(
      * opt-in and the hand-off was confirmed, so the app store is the whole point of the request.
      */
     override fun onHelperInstalledAppChosen(packageName: String) =
-        takeApk({ apkInstalledByHelper(packageName) }) { startPatchingInPatchMode(it) }
+        takeApk { apkInstalledByHelper(packageName) }
 
     /** The APK of [packageName] as a helper had it installed, null where the hand-off ends without one. */
-    private suspend fun apkInstalledByHelper(packageName: String): SelectedApp.Local? {
+    private suspend fun apkInstalledByHelper(packageName: String): SelectedApp? {
         val pending = session?.packageName
         if (pending != null && pending != packageName) {
             // The helper answered about an app the user never asked to patch
@@ -492,7 +483,7 @@ class PatchFlow(
         // bundle data. Unknown packages are refused because without their compatible versions
         // there is nothing left to check the installed build against
         if (pending == null) {
-            if (compatibleVersions.value?.containsKey(packageName) != true) {
+            if (versionsOf(packageName).isEmpty()) {
                 messages.show(R.string.home_apk_helper_installed_unavailable)
                 return null
             }
@@ -530,7 +521,7 @@ class PatchFlow(
      */
     fun useInstalledApp(item: InstalledAppPickerItem) {
         session = session?.copy(appName = item.label)
-        takeApk({ copyOfInstalled(item.packageName, item.info) }, ::processSelectedApp)
+        takeApk { copyOfInstalled(item.packageName, item.info) }
     }
 
     /** Starts a run of its own for the APK at [uri], which another app shared. */
@@ -541,42 +532,36 @@ class PatchFlow(
         // A file shared to the app starts a run of its own, and so does one that comes back to the
         // app after the system had ended it
         if (session == null) session = sessionForAnyApp(name = "")
-        takeApk({ apkAt(uri) }, ::processSelectedApp)
+        takeApk { apkAt(uri) }
     }
 
     /** The APK at [uri], null where it is no APK to patch. */
-    private suspend fun apkAt(uri: Uri): SelectedApp.Local? {
-        when (val result = apks.load(uri)) {
-            is ApkLoadResult.Success -> {
-                pickedApk = result
-                // A run for any app is named by the section it started from until the file
-                // says which app it is, as an installed app names it by its label
-                session = session?.let { current ->
-                    if (current.packageName == null) {
-                        current.copy(appName = appNameFor(result.app.packageName))
-                    } else current
-                }
-                return result.app
+    private suspend fun apkAt(uri: Uri): SelectedApp? = when (val given = apks.read(uri)) {
+        is GivenApk.Usable -> {
+            pickedApk = given
+            // A run for any app is named by the section it started from until the file
+            // says which app it is, as an installed app names it by its label
+            session = session?.let { current ->
+                if (current.packageName == null) {
+                    current.copy(appName = appNameFor(given.app.packageName))
+                } else current
             }
-            is ApkLoadResult.Unreadable -> messages.show(R.string.home_invalid_apk_unreadable)
-            is ApkLoadResult.NotAnApk -> messages.show(R.string.home_invalid_apk_not_an_apk)
-            is ApkLoadResult.AlreadyPatched -> messages.show(R.string.home_invalid_apk_already_patched)
-            is ApkLoadResult.IoError -> messages.show(R.string.home_invalid_apk_io_error)
+            given.app
         }
-        return null
+        is GivenApk.Refused -> {
+            messages.show(given.message)
+            null
+        }
     }
 
     override fun useSavedApk() {
         val packageName = session?.packageName ?: return
         val saved = session?.savedApk ?: return
-        takeApk(
-            load = {
-                val app = withContext(Dispatchers.IO) { apks.useSaved(packageName, saved) }
-                if (app == null) messages.show(R.string.home_app_info_repatch_no_original_apk)
-                app
-            },
-            proceed = ::processSelectedApp
-        )
+        takeApk {
+            val app = apks.useSaved(packageName, saved)
+            if (app == null) messages.show(R.string.home_app_info_repatch_no_original_apk)
+            app
+        }
     }
 
     /**
@@ -584,7 +569,7 @@ class PatchFlow(
      * from the device runs on it, however it is packed and signed.
      */
     private suspend fun fileProblemOf(selectedApp: SelectedApp): ApkProblem? {
-        if (selectedApp !is SelectedApp.Local || selectedApp.fromInstalledDevice) return null
+        if (selectedApp.fromInstalledDevice) return null
 
         val knownCertificates = pickedApk?.takeIf { it.app == selectedApp }?.certificates
         return apkFileProblems(
@@ -620,7 +605,7 @@ class PatchFlow(
                 selectedApp.packageName,
                 selectedApp.version,
                 selectedApp.versionCode,
-                { apks.formFactor(selectedApp) },
+                { ApkFormFactorResolver.resolve(selectedApp.file) },
                 chosenBundleUidFor(selectedApp)
             )
         }
@@ -688,7 +673,7 @@ class PatchFlow(
      * The way out of a version the sources do not stand behind: what the user picked, and the
      * versions they can go for instead.
      */
-    private fun unsupportedVersion(
+    private suspend fun unsupportedVersion(
         selectedApp: SelectedApp,
         isExperimental: Boolean
     ): ApkProblem.UnsupportedVersion {
@@ -698,7 +683,7 @@ class PatchFlow(
             .let { all -> all.filter { it.bundleUid == chosenBundleUid }.ifEmpty { all } }
 
         return ApkProblem.UnsupportedVersion(
-            version = selectedApp.version ?: "unknown",
+            version = selectedApp.version,
             versionCode = selectedApp.versionCode,
             recommendedVersion = offered.recommended(),
             compatibleVersions = offered,
@@ -748,7 +733,7 @@ class PatchFlow(
     private suspend fun startPatchingInPatchMode(selectedApp: SelectedApp, allowIncompatible: Boolean = false) {
         session = session?.copy(allowIncompatible = allowIncompatible)
         if (installerManager.promptsBeforePatching()) {
-            question = PatchFlowQuestion.InstallMode
+            asksInstallMode = true
             return
         }
         session = session?.copy(useMount = installerManager.mountsByDefault())
@@ -766,15 +751,14 @@ class PatchFlow(
     }
 
     /**
-     * Leaves the [question] unanswered. The run goes back to the screen it came up on, and is given
-     * up where it had none yet.
+     * Leaves the patch mode unanswered, see [asksInstallMode]. The run goes back to the screen that came
+     * up on, and is given up where it had none yet.
      */
-    fun dismissQuestion() {
-        // The step that answers it may still be suspended (planning, checking for bundle updates);
-        // turning the question down must stop it from handing the run to the patcher
+    fun dismissInstallMode() {
+        // The step that answers it may still be planning the run, and turning the question down must
+        // stop it from handing the run to the patcher
         stepJob?.cancel()
-        pendingPatchAction = null
-        question = null
+        asksInstallMode = false
         if (steps.isEmpty) endRun()
     }
 
@@ -834,9 +818,11 @@ class PatchFlow(
     /**
      * Hands the run to the patcher, which takes it from here.
      *
+     * @param options As the user left them, fields cleared by hand included. The patcher drops those,
+     *   while they are kept for the next run.
      * @param scope The sources the run was offered, see [PatcherInput.sourceScope].
      */
-    private fun proceedWithPatching(
+    private suspend fun proceedWithPatching(
         selectedApp: SelectedApp,
         patches: PatchSelection,
         options: Options,
@@ -844,6 +830,11 @@ class PatchFlow(
         allowIncompatible: Boolean,
         scope: Set<Int>
     ) {
+        // One source out of several can wait for a newer patcher, which the choice of patches tells
+        patchBundleRepository.awaitSnapshot().enabledInfo.values
+            .firstOrNull { it.missingPatcher != null && !patches[it.uid].isNullOrEmpty() }
+            ?.let { return tellManagerOutdated(it) }
+
         val run = Screen.Patcher(
             PatcherInput(
                 selectedApp = selectedApp,
@@ -873,15 +864,15 @@ class PatchFlow(
      */
     fun reopenPatchSelection(run: PatcherInput) {
         // A failed run leaves its input in place, but storage cleanup may have taken it since
-        if ((run.selectedApp as? SelectedApp.Local)?.file?.exists() == false) {
+        if (!run.selectedApp.file.exists()) {
             messages.show(R.string.home_invalid_apk_io_error)
             return
         }
         cancel()
-        session = sessionFor(run.selectedApp.packageName, run.targetPackageName)
-            .copy(useMount = run.useMount, allowIncompatible = run.allowIncompatible)
         hold(run.selectedApp)
         moveOn {
+            session = sessionFor(run.selectedApp.packageName, run.targetPackageName)
+                .copy(useMount = run.useMount, allowIncompatible = run.allowIncompatible)
             startPatchingWithApp(
                 run.selectedApp,
                 picked = run.takeIf { it.selectedByHand }?.let { PickedConfiguration(it.selectedPatches, it.options) }
@@ -901,16 +892,12 @@ class PatchFlow(
         val finalPatches = choice.runSelection
         val finalOptions = choice.options
         val allowIncompatible = choice.allowIncompatible
-        // Strip UI-only empty strings (fields cleared via ✕) so the patcher engine
-        // receives null / no key for those options and falls back to its own default,
-        // rather than receiving a literal empty string.
-        val patcherOptions = finalOptions.sanitizeForPatcher()
 
         // A path that leads nowhere fails the run, and by then the selection is gone and the
         // option it belongs to is out of reach. So it is asked about while the selection is
         // still open and the value can be fixed or dropped on the spot
         val failures = withContext(Dispatchers.IO) {
-            validateOptionPaths(patcherOptions.restrictTo(finalPatches), bundles, selectedApp.packageName)
+            validateOptionPaths(finalOptions.restrictTo(finalPatches), bundles, selectedApp.packageName)
         }
 
         choice.reportUnreadablePaths(failures)
@@ -930,79 +917,12 @@ class PatchFlow(
             savedConfiguration.save(
                 configurationKey = configurationKey,
                 selection = finalPatches,
-                scope = scope,
                 options = finalOptions,
-                seenPatches = bundles.patchNamesByUid(),
-                leftOutPatches = bundles.patchesLeftOutByUid(allowIncompatible),
-                otherBuildPatches = bundles.otherBuildPatchesByUid()
+                sources = bundles.map { it.toRunSource(allowIncompatible) }
             )
         }
 
-        proceedWithPatching(selectedApp, finalPatches, patcherOptions, selectedByHand = true, allowIncompatible, scope)
-    }
-
-    /**
-     * Guard entry-point for all patching flows.
-     * Asks first when a source has an update left to download, see
-     * [PatchBundleRepository.pendingUpdates],
-     * so the user can choose to update patches first or patch anyway.
-     * Otherwise, runs [action] immediately.
-     */
-    private suspend fun guardPatching(action: suspend () -> Unit) {
-        // Check available storage first - low disk space is the most common cause of
-        // cryptic "file not found" errors and corrupt output APKs during patching.
-        val freeBytes = StatFs(app.filesDir.absolutePath).availableBytes
-        if (freeBytes < LOW_DISK_SPACE_THRESHOLD_BYTES) {
-            pendingPatchAction = action
-            question = PatchFlowQuestion.LowDiskSpace(freeBytes)
-            return
-        }
-        guardOutdatedPatches(action)
-    }
-
-    // The outdated patches check of guardPatching, which the low disk space warning resumes into
-    private suspend fun guardOutdatedPatches(action: suspend () -> Unit) {
-        if (patchBundleRepository.pendingUpdates.value.isNotEmpty()) {
-            pendingPatchAction = action
-            question = PatchFlowQuestion.OutdatedPatches
-        } else {
-            action()
-        }
-    }
-
-    // Takes the patching a guard question held back, which the question stays up for until it moves on
-    private fun takePendingPatchAction(): (suspend () -> Unit)? =
-        pendingPatchAction.also { pendingPatchAction = null }
-
-    /**
-     * User chose to update patches first, then automatically continue patching. The update can
-     * take a while with nothing to show for it, so the question does not wait on it.
-     */
-    fun updateAndPatch() {
-        val action = takePendingPatchAction() ?: return
-        question = null
-        moveOn {
-            // User explicitly requested update - bypass the auto updates setting and wait for completion
-            patchBundleRepository.updateCheckAndAwait(allowUnsafeNetwork = true)
-            action()
-        }
-    }
-
-    /**
-     * User chose to patch with the currently cached patches despite the updates waiting.
-     */
-    fun patchWithoutUpdate() {
-        val action = takePendingPatchAction() ?: return
-        moveOn(action)
-    }
-
-    /**
-     * User chose to proceed with patching despite low disk space.
-     * Continues to the outdated patches check if applicable, then launches the action.
-     */
-    fun patchOnLowDiskSpace() {
-        val action = takePendingPatchAction() ?: return
-        moveOn { guardOutdatedPatches(action) }
+        proceedWithPatching(selectedApp, finalPatches, finalOptions, selectedByHand = true, allowIncompatible, scope)
     }
 
     /**
@@ -1108,7 +1028,6 @@ class PatchFlow(
     /** Starts the flow for [appName], an app no source names, at picking its APK. */
     fun startForAnyApp(appName: String) = startAfresh {
         session = sessionForAnyApp(appName)
-        patcherProcesses.startAhead()
         advanceTo(Screen.ApkFile())
     }
 
@@ -1121,7 +1040,7 @@ class PatchFlow(
         downloadedApk.clear()
         close()
         session = null
-        question = null
+        asksInstallMode = false
         sourceQuestion = null
         patchChoice = null
         steps.closeAll()
@@ -1131,7 +1050,6 @@ class PatchFlow(
     fun cancel() {
         stepJob?.cancel()
         apkJob?.cancel()
-        pendingPatchAction = null
         endRun()
     }
 
@@ -1144,5 +1062,5 @@ class PatchFlow(
 
 /** Deletes the file of a picked APK that was copied for the run alone. */
 private fun SelectedApp.discard() {
-    if (this is SelectedApp.Local && temporary) file.delete()
+    if (temporary) file.delete()
 }

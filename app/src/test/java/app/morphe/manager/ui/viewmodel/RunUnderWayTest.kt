@@ -7,7 +7,6 @@ package app.morphe.manager.ui.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.SavedStateHandle
-import androidx.work.Configuration
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequest
@@ -47,7 +46,7 @@ class RunUnderWayTest {
 
     private val run = Screen.Patcher(
         PatcherInput(
-            selectedApp = SelectedApp.Local("com.example.app", "1.0.0", file = File("app.apk"), temporary = false),
+            selectedApp = SelectedApp("com.example.app", "1.0.0", file = File("app.apk"), temporary = false),
             selectedPatches = mapOf(0 to setOf("Patch")),
             options = emptyMap(),
             selectedByHand = false,
@@ -67,12 +66,7 @@ class RunUnderWayTest {
     private fun assertOpen(vararg screens: Screen) = assertEquals(screens.toList(), navigator.screens.toList())
 
     @BeforeTest
-    fun setUp() {
-        // Names the architecture the patcher runs on, which the test environment leaves out
-        app.applicationInfo.nativeLibraryDir = "/data/app/lib/arm64"
-        // One for the whole process, which outlives each of the tests
-        if (!WorkManager.isInitialized()) WorkManager.initialize(app, Configuration.Builder().build())
-    }
+    fun setUp() = makeReadyToPatch(app)
 
     @AfterTest
     fun cleanUp() {

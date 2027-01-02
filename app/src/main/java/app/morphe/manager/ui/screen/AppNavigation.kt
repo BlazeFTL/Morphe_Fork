@@ -176,14 +176,13 @@ fun AppNavigation(
                         onOpen = navigator::open,
                         onBack = leave,
                         onChangePatches = {
+                            patcherViewModel.handBackInput()
                             leave()
                             homeViewModel.patchFlow.reopenPatchSelection(screen.input)
                         },
                         onStartTour = mainViewModel::startTour,
                         onDeclineTour = mainViewModel::declineTour,
-                        onOpenGames = openGames(),
-                        // Leaves the run nothing to go on with, so there is no way back to it
-                        onManagerOutdated = { outdated -> navigator.replace(outdated) { it == screen } }
+                        onOpenGames = openGames()
                     )
                 }
 
@@ -231,7 +230,7 @@ fun AppNavigation(
             strategies = listOf(rememberHomePanesStrategy(navigator))
         )
 
-        RunQuestions(homeViewModel)
+        RunQuestions(homeViewModel.patchFlow)
         // An install from the page of an app goes on once that is left, and so does what it asks
         InstallerFlowDialogs(sharedViewModel())
     }

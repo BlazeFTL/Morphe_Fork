@@ -40,7 +40,7 @@ class NavigatorTest {
     private val appInfo = Screen.InstalledAppInfo("com.example.patched")
 
     private val input = PatcherInput(
-        selectedApp = SelectedApp.Local("com.example", "1.2.3", file = File("/data/base.apk"), temporary = true),
+        selectedApp = SelectedApp("com.example", "1.2.3", file = File("/data/base.apk"), temporary = true),
         selectedPatches = mapOf(0 to setOf("Hide ads", "Theme")),
         options = mapOf(0 to mapOf("Theme" to mapOf("color" to "#000000", "sizes" to listOf(1, 2), "bold" to true, "none" to null))),
         selectedByHand = true,

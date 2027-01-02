@@ -19,8 +19,6 @@ import app.morphe.manager.patcher.patch.PatchInfo
 import app.morphe.manager.util.LOG_TAG
 import app.morphe.manager.util.Options
 import app.morphe.manager.util.PatchSelection
-import app.morphe.patcher.patch.ApkArchitecture
-import app.morphe.patcher.patch.InstallerType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -37,12 +35,11 @@ import kotlinx.coroutines.withContext
 internal fun newlyAddedDefaults(
     patches: List<PatchInfo>,
     known: Set<String>?,
-    installerType: InstallerType,
-    apkArchitecture: ApkArchitecture
+    target: PatchTarget
 ): Set<String> {
     if (known == null) return emptySet()
     return patches
-        .filter { it.name !in known && it.defaultSelected(installerType, apkArchitecture) }
+        .filter { it.name !in known && target.defaultSelected(it) }
         .mapTo(mutableSetOf()) { it.name }
 }
 
@@ -61,8 +58,7 @@ internal fun mergeNewlyAdded(
     bundles: List<PatchBundleInfo.Scoped>,
     validated: PatchSelection,
     known: (bundleUid: Int) -> Set<String>?,
-    installerType: InstallerType,
-    apkArchitecture: ApkArchitecture,
+    target: PatchTarget,
     allowIncompatible: Boolean
 ): PatchSelection = buildMap {
     putAll(validated)
@@ -71,8 +67,7 @@ internal fun mergeNewlyAdded(
         val added = newlyAddedDefaults(
             patches = bundle.patchSequence(allowIncompatible).toList(),
             known = known(bundle.uid),
-            installerType = installerType,
-            apkArchitecture = apkArchitecture
+            target = target
         )
         if (added.isNotEmpty()) put(bundle.uid, getOrDefault(bundle.uid, emptySet()) + added)
     }
@@ -186,13 +181,16 @@ class SavedPatchConfiguration(
     private val db: AppDatabase
 ) {
     /**
-     * A saved selection, see [selection].
+     * What an app is set up with by hand, see [selection].
      *
      * @param changes What the sources changed since it was saved.
+     * @param isFirstRun Whether nothing was saved, which leaves [patches] at what the sources select
+     *   by default.
      */
     class Selection(
         val patches: PatchSelection,
-        val changes: PatchChanges
+        val changes: PatchChanges,
+        val isFirstRun: Boolean
     )
 
     /**
@@ -210,19 +208,19 @@ class SavedPatchConfiguration(
 
     /**
      * [validSelection] brought up to date with the patches added to [bundles] since it was saved,
-     * which follow their own default for the install target. Null when nothing was saved for them,
-     * so a first run tells no patch apart as new.
+     * which follow their own default for [target]. When nothing was saved for them, every patch does,
+     * so a first run tells none apart as new.
      *
      * @param allowIncompatible Whether the run reaches patches for other app versions.
      */
     suspend fun selection(
         configurationKey: String,
         bundles: List<PatchBundleInfo.Scoped>,
-        installerType: InstallerType,
-        apkArchitecture: ApkArchitecture,
+        target: PatchTarget,
         allowIncompatible: Boolean
-    ): Selection? {
-        val read = read(configurationKey, bundles) ?: return null
+    ): Selection {
+        val read = read(configurationKey, bundles)
+            ?: return Selection(target.defaultsOf(bundles, allowIncompatible), PatchChanges(), isFirstRun = true)
 
         return Selection(
             // Runs after validation, so patches the sources dropped never sneak back in
@@ -230,11 +228,11 @@ class SavedPatchConfiguration(
                 bundles = bundles,
                 validated = read.validated,
                 known = read.seen::get,
-                installerType = installerType,
-                apkArchitecture = apkArchitecture,
+                target = target,
                 allowIncompatible = allowIncompatible
             ),
-            changes = read.changes(bundles, allowIncompatible)
+            changes = read.changes(bundles, allowIncompatible),
+            isFirstRun = false
         )
     }
 
@@ -290,46 +288,48 @@ class SavedPatchConfiguration(
     }
 
     /**
-     * Records [selection] under [configurationKey], clearing what was saved for the sources in
-     * [scope] it takes nothing from. What was saved for patches a source does not carry right now
-     * is kept, see [patchesToKeep]. Selection, options and snapshot are written in one transaction,
+     * Records [selection] and [options] under [configurationKey], clearing what was saved for the
+     * [sources] it takes nothing from and leaving every other source alone. What was saved for
+     * patches a source does not carry right now is kept, see [patchesToKeep], and so is all of
+     * another build of the app. Selection, options and snapshot are written in one transaction,
      * so a process killed midway cannot leave a selection behind without the snapshot it goes with.
      *
-     * @param seenPatches Per source, every patch it carries now. Without this snapshot the next
-     *   run cannot tell a patch the user deselected from one added since.
-     * @param leftOutPatches Per source, those of [seenPatches] made for other app versions than the
-     *   run's, see [patchesSeen].
-     * @param otherBuildPatches Per source, the patches of other builds of the app, whose saved
-     *   selection, options and seen state are kept as they are.
+     * @param sources Every source the run was offered, whose patches are recorded as seen. Without
+     *   that snapshot the next run cannot tell a patch the user deselected from one added since.
      */
     suspend fun save(
         configurationKey: String,
         selection: PatchSelection,
-        scope: Set<Int>,
         options: Options,
-        seenPatches: Map<Int, Set<String>>,
-        leftOutPatches: Map<Int, Set<String>>,
-        otherBuildPatches: Map<Int, Set<String>>
+        sources: List<RunSource>
     ) = db.withTransaction {
         val stored = selectionRepository.getAllSelectionsForPackage(configurationKey)
         val storedOptions = optionsRepository.getStoredPatchNames(configurationKey)
         val saved = (stored.keys + storedOptions.keys).associateWith { bundleUid ->
             stored[bundleUid].orEmpty() + storedOptions[bundleUid].orEmpty()
         }
-        val kept = patchesToKeep(seenPatches, otherBuildPatches, saved)
-        selectionRepository.updateSelection(configurationKey, keepingStored(selection, stored, kept), scope)
+        val kept = patchesToKeep(
+            carried = sources.associate { it.uid to it.patchNames },
+            otherBuildPatches = sources.associate { it.uid to it.otherBuildPatchNames },
+            saved = saved
+        )
+        selectionRepository.updateSelection(
+            configurationKey,
+            keepingStored(selection, stored, kept),
+            scope = sources.mapTo(mutableSetOf()) { it.uid }
+        )
         optionsRepository.saveOptions(configurationKey, options, keeping = kept)
-        seenPatches.forEach { [bundleUid, patchNames] ->
-            val known = selectionRepository.getSeenPatches(configurationKey, bundleUid)
+        sources.forEach { source ->
+            val known = selectionRepository.getSeenPatches(configurationKey, source.uid)
             val seen = patchesSeen(
-                carried = patchNames,
-                leftOut = leftOutPatches[bundleUid].orEmpty(),
-                selected = selection[bundleUid].orEmpty(),
+                carried = source.patchNames,
+                leftOut = source.leftOutPatchNames,
+                selected = selection[source.uid].orEmpty(),
                 known = known,
-                savedUnseen = known == null && !stored[bundleUid].isNullOrEmpty()
+                savedUnseen = known == null && !stored[source.uid].isNullOrEmpty()
             )
-            val seenForOtherBuilds = known.orEmpty() intersect otherBuildPatches[bundleUid].orEmpty()
-            selectionRepository.saveSeenPatches(configurationKey, bundleUid, seen + seenForOtherBuilds)
+            val seenForOtherBuilds = known.orEmpty() intersect source.otherBuildPatchNames
+            selectionRepository.saveSeenPatches(configurationKey, source.uid, seen + seenForOtherBuilds)
         }
     }
 

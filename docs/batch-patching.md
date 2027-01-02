@@ -22,6 +22,9 @@ current, it says so and stays out of your way.
 Nothing is patched yet. This list is where every question a normal patch would ask is
 answered, so the run itself never has to stop and wait for you.
 
+Before the list opens, Morphe asks what it asks ahead of any patch: whether to go on with little
+free storage, and whether to update your patches first when a newer version of them is waiting.
+
 <p align="center">
   <img src="images/batch-patching/01-preflight-list.jpg" width="320" alt="Preflight list with two apps ready to patch" />
 </p>
@@ -35,11 +38,14 @@ its card says so:
 | **No APK available, attach a file** | No saved original, and the installed app cannot be used | **Select APK** and pick where it comes from |
 | **Version ... is not supported by the patches** | This APK version is not covered by the patches | **Select APK** for a supported version, or **Patch anyway** |
 | **This APK is built for ..., which this device cannot run** | It has native code for other devices only, so the patched app would not install here | **Select APK** for the build this device runs, or **Proceed anyway** to patch it for another one |
+| **This APK needs Android ... or newer** | This device has an older Android, so the patched app would not install here unless a patch lowers what it needs | **Select APK** for an older version, or **Proceed anyway** |
 | **This is a split APK, while the patches work best with a full one** | The file is a bundle (APKM / APKS / XAPK) | **Select APK** for a full one, or **Proceed anyway** |
 | **This APK may not be the original** | Its signature is not the one the patches expect | **Select APK** for another file, or **Proceed anyway** |
 | **This APK may be damaged or incomplete** | Its signature check fails, most often after a broken download | **Select APK** for another file, or **Proceed anyway** |
+| **The source ... needs a newer version of Morphe** | Its patches are made for a version of Morphe you do not have yet | **Update Morphe**, or leave the patches of that source out with **Choose patches** |
 | **No patches available** | No enabled source has patches for this app | Enable a source, or exclude the app |
 | **None of the available patches is selected** | The source leaves its patches for you to pick | **Choose patches** |
+| **...: fill in all required options** | These patches need a value to work with, and patching stops at the first one without it | **Choose patches** and fill in their options |
 
 **Exclude** keeps an app out of this run, and **Include** brings it back.
 

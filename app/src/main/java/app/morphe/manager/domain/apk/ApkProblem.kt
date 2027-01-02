@@ -22,6 +22,9 @@ sealed interface ApkProblem {
     /** The APK has native code for [apkAbis] only, none of which [deviceAbis] includes. */
     data class ForeignAbi(val apkAbis: List<String>, val deviceAbis: List<String>) : OfFile
 
+    /** The APK needs Android API level [minSdk], while the device has [deviceSdk]. */
+    data class NewerAndroid(val minSdk: Int, val deviceSdk: Int) : OfFile
+
     /** The APK is split, where the sources want a full one. */
     data object SplitArchive : OfFile
 

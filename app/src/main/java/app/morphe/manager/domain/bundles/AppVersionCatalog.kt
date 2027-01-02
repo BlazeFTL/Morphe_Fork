@@ -205,26 +205,26 @@ fun versionStatus(
  * the answer to "which version" is derived once here rather than in each of them.
  */
 class AppVersionCatalog(
-    patchBundleRepository: PatchBundleRepository,
+    private val patchBundleRepository: PatchBundleRepository,
     sourceMuteRepository: SourceMuteRepository,
     prefs: PreferencesManager,
     scope: AppCoroutineScope
 ) {
-    /**
-     * [compatibleVersions] as it stands, null until the sources are read, see
-     * [PatchBundleRepository.snapshot]. For a reader that needs it at hand, which can tell from
-     * the same value whether there is anything to read yet.
-     *
-     * Walks every version of every patch, so it is built once in the background and shared by
-     * all readers instead of being rebuilt by each of them, on whatever thread collects it.
-     */
-    val loadedVersions: StateFlow<Map<String, List<BundledAppTarget>>?> = combine(
+    /** The versions worked out from one [snapshot] of the sources. */
+    private class Catalog(
+        val snapshot: PatchBundleRepository.SourcesSnapshot,
+        val versions: Map<String, List<BundledAppTarget>>
+    )
+
+    // Walks every version of every patch, so it is built once in the background and shared by
+    // all readers instead of being rebuilt by each of them, on whatever thread collects it
+    private val catalog: StateFlow<Catalog?> = combine(
         patchBundleRepository.snapshot,
         prefs.bundleExperimentalVersionsEnabled.flow,
         sourceMuteRepository.mutedSources
     ) { snapshot, experimentalEnabledUids, mutedSources ->
         snapshot ?: return@combine null
-        extract(
+        val versions = extract(
             bundleInfo = snapshot.enabledInfo,
             bundleNames = snapshot.enabledSources.associate { it.uid to it.displayTitle },
             // The order the user arranged the sources in, which the source list keeps
@@ -238,7 +238,16 @@ class AppVersionCatalog(
             // Unlike the source list this drops the last one: extract promises that a listed
             // package has a version to offer, and one with none left is a state readers handle
             .filterValues { it.isNotEmpty() }
+        Catalog(snapshot, versions)
     }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /**
+     * [compatibleVersions] as it stands, null until the sources are read, see
+     * [PatchBundleRepository.snapshot]. For a reader that needs it at hand, which can tell from
+     * the same value whether there is anything to read yet.
+     */
+    val loadedVersions: StateFlow<Map<String, List<BundledAppTarget>>?> =
+        catalog.map { it?.versions }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /**
      * Every version each package can be patched at, grouped by source, newest first. This is the
@@ -250,8 +259,11 @@ class AppVersionCatalog(
      */
     val compatibleVersions: Flow<Map<String, List<BundledAppTarget>>> = loadedVersions.map { it.orEmpty() }
 
-    /** [compatibleVersions] once the sources have been read. */
-    suspend fun loadedCompatibleVersions() = loadedVersions.filterNotNull().first()
+    /** [compatibleVersions] of the sources as they are by now, see [PatchBundleRepository.awaitSnapshot]. */
+    suspend fun loadedCompatibleVersions(): Map<String, List<BundledAppTarget>> {
+        patchBundleRepository.awaitSnapshot()
+        return catalog.filterNotNull().first { it.snapshot === patchBundleRepository.snapshot.value }.versions
+    }
 
     private fun extract(
         bundleInfo: Map<Int, PatchBundleInfo>,

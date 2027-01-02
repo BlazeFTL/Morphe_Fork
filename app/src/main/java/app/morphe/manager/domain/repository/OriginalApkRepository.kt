@@ -83,10 +83,10 @@ internal fun moveIntoPlace(source: File, target: File) {
 }
 
 /**
- * Retains [source] as the original APK at [target]. Ephemeral inputs are moved directly into
- * place to avoid rewriting the file, while non-temporary inputs are copied through staging.
+ * Retains the APK at [source] as [target]. Ephemeral files are moved directly into place to avoid
+ * rewriting them, while others are copied through staging.
  */
-internal fun retainOriginalApk(source: File, target: File, moveSource: Boolean) {
+internal fun retainApk(source: File, target: File, moveSource: Boolean) {
     // Copy file if source is different, and move it into place only once written in full
     if (source != target) {
         if (moveSource) moveIntoPlace(source, target)
@@ -246,7 +246,7 @@ class OriginalApkRepository(
             }.getOrDefault(false)
 
             when {
-                !stripped -> retainOriginalApk(sourceFile, targetFile, moveSource)
+                !stripped -> retainApk(sourceFile, targetFile, moveSource)
                 // Written anew rather than moved, so the temporary input goes as a move would take it
                 moveSource && sourceFile != targetFile -> sourceFile.delete()
             }

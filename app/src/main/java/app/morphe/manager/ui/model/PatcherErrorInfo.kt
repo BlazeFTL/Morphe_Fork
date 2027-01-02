@@ -36,6 +36,6 @@ fun BatchPatchItem.errorInfo() = PatcherErrorInfo(
     appVersion = version.orEmpty(),
     patchCount = patchCount,
     failedPatch = failedPatch,
-    bundles = patchSources,
+    bundles = run.patchSources,
     stripsNativeLibs = null
 )

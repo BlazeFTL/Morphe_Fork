@@ -24,7 +24,6 @@ import app.morphe.manager.R
 import app.morphe.manager.domain.bundles.PatchBundleSource.Extensions.usesPrerelease
 import app.morphe.manager.domain.selection.PatchChanges
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasCustomizedOptions
-import app.morphe.manager.domain.selection.PatchSelectionUtils.hasMissingRequiredOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.requiredUnselected
 import app.morphe.manager.domain.selection.PatchSelectionUtils.selectedForOtherVersions
 import app.morphe.manager.domain.selection.SelectionCopy
@@ -40,6 +39,9 @@ import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.*
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.seconds
+
+/** What is asked before going on with the patches picked, in this order. */
+private enum class ProceedQuestion { MISSING_OPTIONS, MULTIPLE_SOURCES }
 
 /**
  * Page to choose the patches of a run on and configure them, shown before patching in expert mode
@@ -75,21 +77,28 @@ fun PatchChoiceScreen(
         bundle.uid.takeIf { sourcesByUid[it]?.usesPrerelease == true || bundle.isVersionExperimental }
     }
     val search = rememberSearchFieldState()
-    var showMultipleSourcesWarning by remember { mutableStateOf(false) }
+    var question by remember { mutableStateOf<ProceedQuestion?>(null) }
     val copyPicker = rememberScreenForResult<SelectionCopy> { copy -> copy?.let(editor::applyCopy) }
 
     // Both markers are keyed by bundle, since the same patch name can come from several sources
     // with values of its own. Recomputed whenever the selected patches or options change
-    val patchesWithMissingRequired: Map<Int, Set<String>> = remember(allPatchesInfo, options) {
-        allPatchesInfo.patchNamesWhere { bundle, patch, isEnabled ->
-            isEnabled && patch.hasMissingRequiredOptions(options[bundle.uid]?.get(patch.name))
+    val patchesMissingOptions by remember(editor) { derivedStateOf { editor.patchesMissingOptions } }
+
+    val patchesWithCustomOptions: Map<Int, Set<String>> = remember(allPatchesInfo, options) {
+        allPatchesInfo.patchNamesWhere { bundle, patch ->
+            patch.hasCustomizedOptions(options[bundle.uid]?.get(patch.name))
         }
     }
 
-    val patchesWithCustomOptions: Map<Int, Set<String>> = remember(allPatchesInfo, options) {
-        allPatchesInfo.patchNamesWhere { bundle, patch, _ ->
-            patch.hasCustomizedOptions(options[bundle.uid]?.get(patch.name))
+    // Goes on once every question after the one answered is out of the way
+    fun proceed(answered: ProceedQuestion? = null) {
+        question = when {
+            answered == null && patchesMissingOptions.isNotEmpty() -> ProceedQuestion.MISSING_OPTIONS
+            answered != ProceedQuestion.MULTIPLE_SOURCES && warnOnMultipleBundles && editor.hasMultipleBundles ->
+                ProceedQuestion.MULTIPLE_SOURCES
+            else -> null
         }
+        if (question == null) onProceed()
     }
 
     // Read from every patch rather than the filtered ones, as a search does not change what is applied
@@ -153,7 +162,7 @@ fun PatchChoiceScreen(
 
     val markers = remember(
         changes,
-        patchesWithMissingRequired,
+        patchesMissingOptions,
         patchesWithCustomOptions,
         requiredUnselected,
         otherVersionPatches,
@@ -162,7 +171,7 @@ fun PatchChoiceScreen(
     ) {
         PatchMarkers(
             changes = changes,
-            missingRequiredOptions = patchesWithMissingRequired,
+            missingRequiredOptions = patchesMissingOptions,
             customOptions = patchesWithCustomOptions,
             requiredUnselected = requiredUnselected,
             otherVersionPatches = otherVersionPatches,
@@ -246,14 +255,7 @@ fun PatchChoiceScreen(
                 actions = listOfNotNull(
                     ButtonAction(
                         text = proceedText,
-                        onClick = {
-                            // Check if multiple bundles are selected
-                            if (editor.hasMultipleBundles && warnOnMultipleBundles) {
-                                showMultipleSourcesWarning = true
-                            } else {
-                                onProceed()
-                            }
-                        },
+                        onClick = { proceed() },
                         icon = MaterialSymbols.Rounded.Auto_fix_high,
                         enabled = totalSelectedCount > 0
                     ),
@@ -293,18 +295,26 @@ fun PatchChoiceScreen(
 
     // Raised over the selection, so they wear its color
     ProvideAccent(appColor) {
-        // Multiple bundles warning dialog
-        if (showMultipleSourcesWarning) {
-            ConfirmDialog(
+        when (val asked = question) {
+            null -> Unit
+
+            ProceedQuestion.MISSING_OPTIONS -> MissingOptionsDialog(
+                patches = patchesMissingOptions.flatMap { [uid, names] -> names.map { uid to it } },
+                onFillIn = { bundleUid, patchName ->
+                    question = null
+                    editor.patch(bundleUid, patchName)?.let { onConfigure(bundleUid, it) }
+                },
+                onProceed = { proceed(asked) },
+                onDismiss = { question = null }
+            )
+
+            ProceedQuestion.MULTIPLE_SOURCES -> ConfirmDialog(
                 title = stringResource(R.string.expert_mode_multiple_sources_warning_title),
                 message = stringResource(R.string.expert_mode_multiple_sources_warning_conflict),
                 primaryText = stringResource(R.string.home_dialog_unsupported_version_dialog_proceed),
                 isPrimaryDestructive = false,
-                onConfirm = {
-                    showMultipleSourcesWarning = false
-                    onProceed()
-                },
-                onDismiss = { showMultipleSourcesWarning = false }
+                onConfirm = { proceed(asked) },
+                onDismiss = { question = null }
             )
         }
 
@@ -321,6 +331,54 @@ fun PatchChoiceScreen(
                 onDismiss = editor::dismissUnreadablePaths
             )
         }
+    }
+}
+
+/**
+ * Asks about going on with [patches] that have a required option left empty, as patching stops at the
+ * first of them.
+ *
+ * @param patches Their names, each with the source it is from.
+ * @param onFillIn Opens the options of one of them.
+ */
+@Composable
+private fun MissingOptionsDialog(
+    patches: List<Pair<Int, String>>,
+    onFillIn: (bundleUid: Int, patchName: String) -> Unit,
+    onProceed: () -> Unit,
+    onDismiss: () -> Unit
+) = AppDialog(
+    onDismissRequest = onDismiss,
+    title = stringResource(R.string.expert_mode_missing_options_title),
+    description = stringResource(R.string.expert_mode_missing_options_description),
+    footer = {
+        AppButtons(
+            actions = listOf(
+                ButtonAction(
+                    text = stringResource(R.string.expert_mode_missing_options_fill_in),
+                    onClick = {
+                        val [bundleUid, patchName] = patches.first()
+                        onFillIn(bundleUid, patchName)
+                    },
+                    icon = MaterialSymbols.Rounded.Tune
+                ),
+                ButtonAction(
+                    text = stringResource(R.string.home_dialog_unsupported_version_dialog_proceed),
+                    onClick = onProceed,
+                    emphasis = ButtonEmphasis.Outlined
+                ),
+                ButtonAction(text = stringResource(android.R.string.cancel), onClick = onDismiss)
+            ),
+            layout = ButtonLayout.Vertical
+        )
+    }
+) {
+    InfoPanel {
+        InfoRow(
+            icon = MaterialSymbols.Rounded.Extension,
+            label = stringResource(R.string.patch_option_required),
+            value = patches.joinToString("\n") { [_, patchName] -> patchName }
+        )
     }
 }
 
@@ -456,11 +514,9 @@ private fun LazyListScope.removedPatches(
  * absent uid and an empty set mean the same thing to the caller.
  */
 private inline fun List<Pair<PatchBundleInfo.Scoped, List<Pair<PatchInfo, Boolean>>>>.patchNamesWhere(
-    predicate: (bundle: PatchBundleInfo.Scoped, patch: PatchInfo, isEnabled: Boolean) -> Boolean
+    predicate: (bundle: PatchBundleInfo.Scoped, patch: PatchInfo) -> Boolean
 ): Map<Int, Set<String>> = mapNotNull { [bundle, patches] ->
-    val names = patches.mapNotNullTo(mutableSetOf()) { [patch, isEnabled] ->
-        patch.name.takeIf { predicate(bundle, patch, isEnabled) }
-    }
+    val names = patches.mapNotNullTo(mutableSetOf()) { [patch, _] -> patch.name.takeIf { predicate(bundle, patch) } }
     if (names.isEmpty()) null else bundle.uid to names
 }.toMap()
 
