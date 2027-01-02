@@ -1,3 +1,26 @@
+## [2.15.0-dev.2](https://github.com/MorpheApp/morphe-manager/compare/v2.15.0-dev.1...v2.15.0-dev.2) (2027-01-02)
+
+### Features
+
+* Add a button that copies the version on the About screen ([4bd0315](https://github.com/MorpheApp/morphe-manager/commit/4bd031547cf443b3a70ec6019b26aad71816c9dd))
+* Gather everything about a selection in one menu ([e8717d8](https://github.com/MorpheApp/morphe-manager/commit/e8717d802297a0cfe620cc2a6cf89bcf8af0f157))
+* Reinstall selected apps that are still on the device ([7da0717](https://github.com/MorpheApp/morphe-manager/commit/7da07177b8808dfc96a4b40c81cd0ef81d6b4455))
+
+### Bug Fixes
+
+* Ask for the installer of a queue once and report every failed install ([d0f78bd](https://github.com/MorpheApp/morphe-manager/commit/d0f78bdbce5d30f8c7a4097f369ba3e862d7cdef))
+* Keep a helper from restarting after a wrong APK in a queue ([31097fb](https://github.com/MorpheApp/morphe-manager/commit/31097fbf5edd966cd1febaf57c36c5e9f60efa2a))
+* Keep another installer from freezing Morphe in the background ([294a4f2](https://github.com/MorpheApp/morphe-manager/commit/294a4f26709f574c57c4f3f26ba5d86bb175cbbb))
+* Keep menu entries apart when they wrap at a large font ([2b0d30f](https://github.com/MorpheApp/morphe-manager/commit/2b0d30f4e781bb72c28e8b5d0ef1d0ebd12f7658))
+* Let the user choose the website after a helper brings a wrong APK ([abe6a01](https://github.com/MorpheApp/morphe-manager/commit/abe6a0169eb6944a72c6b8664b2f1eb81d89b70d))
+* Offer a clone the selections of the app it is made of ([b9c978b](https://github.com/MorpheApp/morphe-manager/commit/b9c978bb3348bbc6577f715aea48ba4bbc6449e8))
+* Offer to uninstall the app in the way from a queue ([4cd2d15](https://github.com/MorpheApp/morphe-manager/commit/4cd2d1513a89c2a6be943d308287f668fb51cfa2))
+* Replace a saved original built for another architecture ([9c32405](https://github.com/MorpheApp/morphe-manager/commit/9c324053e560f09a99d5a2cb8405fa733bb64001))
+* Run the same checks in single and batch patching ([463d593](https://github.com/MorpheApp/morphe-manager/commit/463d5939390ccdcf86c0778e53bd60f0d58a46e5))
+* Say in words why Android refused to install an app ([c17721b](https://github.com/MorpheApp/morphe-manager/commit/c17721b463b8aa6e4b0eae2503d19795ea175077))
+* Take the outline off the selected tab with outlines off ([3100791](https://github.com/MorpheApp/morphe-manager/commit/3100791c07821edf151b4daf19b1e2cc817f2211))
+* Warn about an APK for another device in batch patching ([f145920](https://github.com/MorpheApp/morphe-manager/commit/f1459206bbf5e389d1ed00568e65e8be27255968))
+
 ## [2.15.0-dev.1](https://github.com/MorpheApp/morphe-manager/compare/v2.14.0...v2.15.0-dev.1) (2027-01-02)
 
 ### Features
