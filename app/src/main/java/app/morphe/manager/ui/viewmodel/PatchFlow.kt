@@ -32,7 +32,6 @@ import app.morphe.manager.domain.selection.RunPlanner
 import app.morphe.manager.domain.selection.RunRequest
 import app.morphe.manager.domain.selection.SavedPatchConfiguration
 import app.morphe.manager.domain.selection.appliedPatches
-import app.morphe.manager.domain.selection.configurationKey
 import app.morphe.manager.domain.selection.patchDeclaresPackageName
 import app.morphe.manager.domain.selection.pendingConfigurationKey
 import app.morphe.manager.domain.selection.selectsRename
@@ -117,7 +116,7 @@ data class PatchFlowSession(
 /**
  * Sets up a run of the patcher for one app: finds the APK through the screens of [Screen.RunStep],
  * checks it, settles the patches, and opens the patcher on the run. Going back from the first of
- * those screens gives the run up.
+ * those screens cancels the run.
  */
 class PatchFlow(
     private val scope: CoroutineScope,
@@ -1136,8 +1135,16 @@ class PatchFlow(
 
     override fun onHelperApkReceived(uri: Uri) = useApk(uri)
 
-    override fun openDownload() {
-        steps.open(Screen.ApkDownload())
+    override fun openDownload() = openDownload(opensHelper = true)
+
+    /**
+     * Shows how to download an APK in place of one with a problem. No helper starts there on its
+     * own, as it could keep bringing the same APK.
+     */
+    fun downloadAnother() = openDownload(opensHelper = false)
+
+    private fun openDownload(opensHelper: Boolean) {
+        steps.open(Screen.ApkDownload(opensHelper = opensHelper))
         resolveDownloadRedirect()
     }
 

@@ -240,7 +240,7 @@ fun AppNavigation(
 /** Key of the queue's entry, which its view model is kept under. */
 private val Screen.BatchPatcher.contentKey: String get() = toString()
 
-/** The view model of [queue], the same one on its own screen and on those its apps are set up on. */
+/** The view model of [queue], shared by its own screen and the screens that set up its apps. */
 @Composable
 private fun batchPatcherViewModel(
     queue: Screen.BatchPatcher,
@@ -286,6 +286,7 @@ private fun EntryProviderScope<Screen>.runSteps(
         Step(step) { setup ->
             ApkDownloadScreen(
                 setup = setup,
+                opensHelper = step.opensHelper,
                 startHelper = { pickers.startHelper(setup, it) },
                 onOpenHelperSettings = { navigator.open(Screen.Settings(SettingsSubpage.APK_DOWNLOAD_HELPERS)) },
                 onBack = { navigator.close(step) }
@@ -308,7 +309,7 @@ private fun EntryProviderScope<Screen>.runSteps(
         InstalledAppsScreen(onSelect = flow::useInstalledApp, onBack = { navigator.close(step) })
     }
 
-    // Named by the kind of problem, as the whole of it is no key to save the page's state under
+    // Named by the kind of problem, as the whole of it cannot be a key to save the page's state under
     entry<Screen.RunProblem>(clazzContentKey = { "RunProblem:${it.problem::class.simpleName}" }) { step ->
         // Held as the page leaves, by when the run may have been given up
         val request = rememberLatest(flow.apkRequest)
@@ -316,7 +317,7 @@ private fun EntryProviderScope<Screen>.runSteps(
             problem = step.problem,
             onPickAnother = { pickers.pickFile(flow) },
             // A run for any app has no app to look an APK up for
-            onDownloadAnother = flow::openDownload.takeIf { request?.packageName != null },
+            onDownloadAnother = flow::downloadAnother.takeIf { request?.packageName != null },
             onProceed = { flow.proceedDespite(step.problem) },
             onBack = { navigator.close(step) }
         )

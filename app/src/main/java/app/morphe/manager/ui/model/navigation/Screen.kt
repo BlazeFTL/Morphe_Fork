@@ -257,8 +257,15 @@ sealed interface Screen : NavKey {
     /** Where the APK of an app comes from. */
     data class ApkSource(override val queue: BatchPatcher? = null) : RunStep
 
-    /** How the APK of an app is downloaded. */
-    data class ApkDownload(override val queue: BatchPatcher? = null) : RunStep
+    /**
+     * How the APK of an app is downloaded.
+     *
+     * @param opensHelper Whether a helper may start at once, where the user has that turned on.
+     */
+    data class ApkDownload(
+        override val queue: BatchPatcher? = null,
+        val opensHelper: Boolean = true
+    ) : RunStep
 
     /** The APK file of an app, picked by the user or waited for while they download it. */
     data class ApkFile(override val queue: BatchPatcher? = null) : RunStep

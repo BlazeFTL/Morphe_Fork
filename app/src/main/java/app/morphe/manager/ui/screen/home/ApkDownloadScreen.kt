@@ -191,12 +191,14 @@ private fun ApkDownloadSource.instructionSteps(
  * Walks the user through downloading the APK a run needs: the link to it, the steps on the website
  * it leads to, and a trusted helper app that can fetch it instead.
  *
+ * @param opensHelper Whether a helper may start at once, where the user has that turned on.
  * @param startHelper Has a helper download the APK, see [ApkPickers.startHelper].
  * @param onOpenHelperSettings Opens where a helper installed but not trusted yet is let in.
  */
 @Composable
 fun ApkDownloadScreen(
     setup: RunSetup,
+    opensHelper: Boolean,
     startHelper: (ApkDownloadHelperContract.Helper) -> Boolean,
     onOpenHelperSettings: () -> Unit,
     onBack: () -> Unit
@@ -225,7 +227,7 @@ fun ApkDownloadScreen(
     // Once as the page opens, so it is there to go back to where the helper finds nothing
     var openedDirectly by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(helpers.isResolved) {
-        if (helpers.isResolved && helpers.opensDirectly && !openedDirectly) {
+        if (opensHelper && helpers.isResolved && helpers.opensDirectly && !openedDirectly) {
             openedDirectly = true
             helpers.open?.invoke()
         }
