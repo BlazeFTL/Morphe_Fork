@@ -309,12 +309,19 @@ class InstallerManager(
     suspend fun installExternal(plan: InstallPlan.External): InstallResult {
         val startedAt = System.currentTimeMillis()
         try {
-            return sessionInstaller.installWithApp(plan.intent, plan.expectedPackage, plan.installerLabel) {
-                installedSince(plan.expectedPackage, startedAt)
-            }
+            return sessionInstaller.installWithApp(
+                install = plan.intent,
+                packageName = plan.expectedPackage,
+                installerLabel = plan.installerLabel,
+                reading = { InstallerFileProvider.isBeingRead(plan.uri) },
+                installed = { installedSince(plan.expectedPackage, startedAt) }
+            )
         } finally {
-            // Held until here, as the other app reads the APK for as long as it installs
-            runCatching { app.revokeUriPermission(plan.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            // Held until here, as the other app reads the APK for as long as it installs, and past it
+            // while that app still has an install open that nobody waits for anymore
+            if (!InstallerFileProvider.isBeingRead(plan.uri)) {
+                runCatching { app.revokeUriPermission(plan.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
         }
     }
 
@@ -354,8 +361,9 @@ class InstallerManager(
                                 Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
                     )
                     clipData = ClipData.newRawUri("APK", uri)
+                    // Not asked for a result: an installer that goes on in the background would keep an
+                    // empty screen over Morphe until it has one
                     putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                    putExtra(Intent.EXTRA_RETURN_RESULT, true)
                     putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
                     component = token.componentName
                 }

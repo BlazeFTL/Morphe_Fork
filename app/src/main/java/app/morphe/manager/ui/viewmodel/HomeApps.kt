@@ -755,7 +755,7 @@ class HomeApps(
             }
 
             if (installedApp != null && trackedSnapshot != null && isInstalledOnDevice) {
-                reconcileInstalledVersion(installedApp, trackedSnapshot.installedPackageInfo)
+                reconcileRecord(installedApp, trackedSnapshot)
             }
 
             // Confirmed installs and replacements use the package actually on the device.
@@ -855,19 +855,34 @@ class HomeApps(
     }
 
     /**
-     * Aligns the recorded version with the running one after an in-place update.
+     * Aligns the record with what runs on the device where Morphe had no part in it: the version
+     * after an in-place update, and a saved build the user installed through another app.
      *
      * Only a confirmed tracked install may do this: reconciling against a package that merely
      * shares the name would rewrite the record to describe a build Morphe never produced.
-     * Skipped for MOUNT (the package manager reports the stock APK) and SAVED (no live install).
+     * Skipped for MOUNT, as the package manager reports the stock APK.
      */
-    private suspend fun reconcileInstalledVersion(app: InstalledApp, installedPackageInfo: PackageInfo?) {
-        if (app.installType == InstallType.MOUNT || app.installType == InstallType.SAVED) return
+    private suspend fun reconcileRecord(app: InstalledApp, snapshot: TrackedAppSnapshot) {
+        if (app.installType == InstallType.MOUNT) return
+        if (app.installType == InstallType.SAVED) {
+            if (!installsSavedBuild(snapshot)) return
+            installedAppRepository.recordReinstall(app, app.currentPackageName, InstallType.CUSTOM)
+            return
+        }
 
-        val liveVersion = installedPackageInfo?.versionName
+        val liveVersion = snapshot.installedPackageInfo?.versionName
         if (liveVersion.isNullOrBlank() || liveVersion == app.version) return
 
         installedAppRepository.updateInstalledVersion(app, liveVersion)
+    }
+
+    /** Whether the device runs the very build saved for a record, rather than another patched one. */
+    private fun installsSavedBuild(snapshot: TrackedAppSnapshot): Boolean {
+        val installed = snapshot.installedPackageInfo ?: return false
+        val saved = snapshot.savedPatchedApkInfo ?: return false
+        val installedApk = installed.applicationInfo?.sourceDir?.let(::File) ?: return false
+        return pm.getVersionCode(installed) == pm.getVersionCode(saved) &&
+                installedApk.length() == snapshot.savedPatchedApk?.length()
     }
 
     private fun sortHomeAppItems(

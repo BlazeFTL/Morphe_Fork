@@ -58,8 +58,11 @@ it, with buttons to request permission or open that app.
 
 Any installer app detected on your system also shows up in the list. Morphe hands the APK
 over and waits for the app to show up installed, since these installers report nothing back.
-If it is not installed after about a minute spent in Morphe, the install counts as unconfirmed
-and you can try again.
+Closing the installer without installing counts as canceled.
+
+Some installers go on in the background instead and ask from a notification. Morphe then offers
+to open the installer again or to cancel, and after about a minute spent in Morphe the install
+counts as unconfirmed. If you finish it later, the app still turns up as installed in Morphe.
 
 ## The shared options
 

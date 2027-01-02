@@ -27,6 +27,7 @@ import app.morphe.manager.util.APK_MIMETYPE
 import app.morphe.manager.util.PLAY_STORE_INSTALLER_PACKAGE
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
@@ -80,8 +81,9 @@ class SessionInstaller(private val app: Application) {
     private val pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
 
     /**
-     * Whether an install or an uninstall waits on the system dialog. Some systems close that dialog, or
-     * never show it, without reporting back, so the user can [reopenConfirmation] or [cancelConfirmation].
+     * Whether an install or an uninstall waits for the user outside Morphe. Some systems close their
+     * dialog, or never show it, without reporting back, and another installer may go on without a
+     * screen, so the user can [reopenConfirmation] or [cancelConfirmation].
      */
     val awaitingConfirmation: Flow<Boolean> = pendingConfirmation.map { it != null }
 
@@ -218,11 +220,9 @@ class SessionInstaller(private val app: Application) {
                                             userActionShown = true
                                             try {
                                                 confirm(
-                                                    PendingConfirmation(
-                                                        intent = confirmationIntentOf(intent),
-                                                        cancel = { abort(InstallCancelledException()) },
-                                                        fail = { abort(SessionDeadException(it.message)) }
-                                                    )
+                                                    dialog = confirmationIntentOf(intent),
+                                                    cancel = { abort(InstallCancelledException()) },
+                                                    fail = { abort(SessionDeadException(it.message)) }
                                                 )
                                             } catch (e: Exception) {
                                                 // Left waiting, the install would spin on a dialog nobody sees
@@ -351,29 +351,45 @@ class SessionInstaller(private val app: Application) {
      * Installs through [install], the install screen of another app. Suspends until the package is
      * [installed], or until that app reports or shows that it will not be, see [awaitHandedOffInstall].
      *
+     * @param reading Whether that app still has the APK open.
      * @throws InstallCancelledException if the user dismissed the installer.
      */
     suspend fun installWithApp(
         install: Intent,
         packageName: String,
         installerLabel: String,
+        reading: () -> Boolean,
         installed: suspend () -> Boolean
     ): InstallResult = coroutineScope {
         val answer = MutableStateFlow<InstallScreenAnswer?>(null)
-        val screen = launch {
-            answer.value = showInstallScreen(install)
-            Log.d(TAG, "The screen of $installerLabel answered ${answer.value}")
+        var screen: Job? = null
+        fun showScreen() {
+            screen?.cancel()
+            answer.value = null
+            screen = launch {
+                answer.value = showInstallScreen(install)
+                Log.d(TAG, "The screen of $installerLabel answered ${answer.value}")
+            }
         }
+
+        val waiting = PendingConfirmation(
+            reopen = ::showScreen,
+            cancel = { answer.value = InstallScreenAnswer.Abandoned }
+        )
+        showScreen()
         try {
             awaitHandedOffInstall(
                 installerLabel = installerLabel,
                 answer = answer::value,
                 installed = installed,
-                installing = { isInstalling(packageName, install.component?.packageName) }
+                installing = { isInstalling(packageName, install.component?.packageName) },
+                reading = reading,
+                onWaiting = { isWaiting -> pendingConfirmation.value = if (isWaiting) waiting else null }
             )
         } finally {
             // The package can be there before the user closes the screen
-            screen.cancel()
+            screen?.cancel()
+            endConfirmation()
         }
     }
 
@@ -512,11 +528,9 @@ class SessionInstaller(private val app: Application) {
 
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> try {
                         confirm(
-                            PendingConfirmation(
-                                intent = confirmationIntentOf(intent),
-                                cancel = { end(UninstallCancelledException()) },
-                                fail = ::end
-                            )
+                            dialog = confirmationIntentOf(intent),
+                            cancel = { end(UninstallCancelledException()) },
+                            fail = ::end
                         )
                     } catch (e: Exception) {
                         end(e)
@@ -648,18 +662,12 @@ class SessionInstaller(private val app: Application) {
         )
     }
 
-    /** Brings back the system dialog an install or uninstall waits on, see [awaitingConfirmation]. */
+    /** Brings back what an install or uninstall waits on, see [awaitingConfirmation]. */
     fun reopenConfirmation() {
-        val pending = pendingConfirmation.value ?: return
-        try {
-            app.startActivity(pending.intent)
-        } catch (e: Exception) {
-            Log.e(TAG, "Confirmation could not be reopened", e)
-            pending.fail(e)
-        }
+        pendingConfirmation.value?.reopen()
     }
 
-    /** Gives up on what waits on the system dialog, as dismissing that dialog would. */
+    /** Gives up on what waits for the user, as dismissing it would. */
     fun cancelConfirmation() {
         pendingConfirmation.value?.cancel()
     }
@@ -673,16 +681,29 @@ class SessionInstaller(private val app: Application) {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    /** Shows the dialog of [pending], which a session or an uninstall waits on until [endConfirmation]. */
-    private fun confirm(pending: PendingConfirmation) {
-        pendingConfirmation.value = pending
+    /**
+     * Shows [dialog], which a session or an uninstall waits on until [endConfirmation]. [fail] ends
+     * that wait where the dialog cannot be brought back.
+     */
+    private fun confirm(dialog: Intent, cancel: () -> Unit, fail: (Exception) -> Unit) {
+        pendingConfirmation.value = PendingConfirmation(
+            reopen = {
+                try {
+                    app.startActivity(dialog)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Confirmation could not be reopened", e)
+                    fail(e)
+                }
+            },
+            cancel = cancel
+        )
         // Android drops an activity started from the background, which is where an install that
         // began on its own usually ends up, so the dialog is handed over as a notification
         if (ManagerApplication.isInForeground) {
-            app.startActivity(pending.intent)
+            app.startActivity(dialog)
         } else {
             Log.w(TAG, "Confirmation needed while in the background, offering it as a notification")
-            notifyPendingConfirmation(pending.intent)
+            notifyPendingConfirmation(dialog)
         }
     }
 
@@ -755,10 +776,10 @@ internal fun allowsSilentUpdate(
 }
 
 /**
- * The dialog behind [intent] an install or uninstall waits on. [cancel] ends that wait as dismissing the
- * dialog would, and [fail] does where it cannot be shown.
+ * What an install or uninstall waits on outside Morphe. [reopen] brings it back, and [cancel] ends the
+ * wait as dismissing it would.
  */
-private class PendingConfirmation(val intent: Intent, val cancel: () -> Unit, val fail: (Exception) -> Unit)
+private class PendingConfirmation(val reopen: () -> Unit, val cancel: () -> Unit)
 
 sealed class InstallResult {
     data object Success : InstallResult()
