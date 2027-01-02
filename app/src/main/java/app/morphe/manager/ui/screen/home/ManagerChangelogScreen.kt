@@ -52,9 +52,9 @@ private fun updateContentOf(updateViewModel: UpdateViewModel): UpdateContent = w
  * the history below. An update runs in the footer's button, and what ended one
  * takes the place of the list.
  *
- * @param expectsUpdate Whether the screen was opened for an update, from the banner or its
- *   notification. It then keeps to the update even when the check comes back empty, saying the
- *   release is not ready yet and offering to check again.
+ * @param expectsUpdate Whether the screen was opened for an update that is not installed yet, from
+ *   the banner or its notification. It then keeps to the update even when the check comes back
+ *   empty, saying the check failed or the release is not ready yet and offering to check again.
  */
 @Composable
 fun ManagerChangelogScreen(
@@ -62,7 +62,6 @@ fun ManagerChangelogScreen(
     onBack: () -> Unit,
     updateViewModel: UpdateViewModel = sharedViewModel()
 ) {
-    val state = updateViewModel.state
     val content = updateContentOf(updateViewModel)
     val hasUpdate = updateViewModel.releaseInfo != null
     // A banner can outlive the release it points at, and a check can fail outright, so name the
@@ -89,13 +88,9 @@ fun ManagerChangelogScreen(
             // Headed by Morphe itself, as a source's changelog is by the source. The version is the
             // one on its way where there is one, so a download names what it fetches
             PageHeader(
-                title = stringResource(
-                    // With no update on the way, this is just the changelog
-                    if (state == UpdateViewModel.State.CAN_DOWNLOAD && !hasUpdate && !expectsUpdate) R.string.changelog
-                    else state.title
-                ),
+                title = stringResource(R.string.app_name),
                 subtitle = listOf(
-                    stringResource(R.string.app_name),
+                    stringResource(R.string.whats_new),
                     (updateViewModel.releaseInfo?.version ?: BuildConfig.VERSION_NAME).withVersionPrefix().isolateLtr()
                 ).joinToString(" · "),
                 onBack = onBack
@@ -104,8 +99,10 @@ fun ManagerChangelogScreen(
         // Worn by the whole screen, as a source's changelog wears the source's color
         accentColor = morpheAccent,
         footer = {
-            // The buttons an update brings along ease the footer open rather than jolt the list
-            Box(modifier = Modifier.animateContentSize(Animations.defaultTween())) {
+            // The buttons an update brings along ease the footer open rather than jolt the list, once
+            // the page has come in
+            val eases = rememberLoadLasts()
+            Box(modifier = if (eases) Modifier.animateContentSize(Animations.defaultTween()) else Modifier) {
                 UpdateFooter(
                     updateViewModel = updateViewModel,
                     expectsUpdate = expectsUpdate,
@@ -116,7 +113,7 @@ fun ManagerChangelogScreen(
     ) {
         AnimatedContent(
             targetState = content,
-            transitionSpec = Animations.fadeCrossfade(),
+            transitionSpec = rememberLoadedTransition(),
             modifier = Modifier.fillMaxSize(),
             label = "updateContent"
         ) { content ->
@@ -197,9 +194,12 @@ private fun UpdateHead(
         }
 
         if (isUpdateUnavailable) {
+            val hasCheckFailed = updateViewModel.hasCheckFailed
             Notice(
-                icon = MaterialSymbols.Rounded.Hourglass_empty,
-                text = stringResource(R.string.manager_update_not_ready),
+                icon = if (hasCheckFailed) MaterialSymbols.Rounded.Cloud_off else MaterialSymbols.Rounded.Hourglass_empty,
+                text = stringResource(
+                    if (hasCheckFailed) R.string.manager_update_check_failed else R.string.manager_update_not_ready
+                ),
                 tone = SemanticTone.Warning
             )
         } else if (newReleases.isNotEmpty()) {
@@ -274,15 +274,32 @@ private fun UpdateFooter(
             )
         )
 
-        // The install itself runs in Android's hands, so there is only its progress to show
-        UpdateViewModel.State.INSTALLING -> listOf(
-            ButtonAction(
-                text = stringResource(R.string.installing_ellipsis),
-                onClick = {},
-                icon = MaterialSymbols.Rounded.Install_mobile,
-                progress = ButtonProgress(fraction = null)
-            )
-        )
+        UpdateViewModel.State.INSTALLING -> {
+            val awaitsConfirmation by updateViewModel.awaitsConfirmation.collectAsStateWithLifecycle()
+            if (isConfirmationHidden(awaitsConfirmation)) {
+                listOf(
+                    ButtonAction(
+                        text = stringResource(R.string.installer_reopen),
+                        onClick = updateViewModel::reopenInstaller,
+                        icon = MaterialSymbols.Rounded.Install_mobile
+                    ),
+                    ButtonAction(
+                        text = stringResource(android.R.string.cancel),
+                        onClick = updateViewModel::cancelInstall
+                    )
+                )
+            } else {
+                // The install itself runs in Android's hands, so there is only its progress to show
+                listOf(
+                    ButtonAction(
+                        text = stringResource(R.string.installing_ellipsis),
+                        onClick = {},
+                        icon = MaterialSymbols.Rounded.Install_mobile,
+                        progress = ButtonProgress(fraction = null)
+                    )
+                )
+            }
+        }
 
         UpdateViewModel.State.FAILED -> afterFailure
 

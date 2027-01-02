@@ -10,6 +10,7 @@ import android.util.Log
 import app.morphe.manager.data.platform.Filesystem
 import app.morphe.manager.data.room.AppDatabase
 import app.morphe.manager.data.room.apps.original.OriginalApk
+import app.morphe.manager.domain.apk.ApkArchitectureResolver
 import app.morphe.manager.domain.apk.ApkFileStamp
 import app.morphe.manager.domain.apk.ApkIdentity
 import app.morphe.manager.domain.apk.PM
@@ -82,10 +83,10 @@ internal fun moveIntoPlace(source: File, target: File) {
 }
 
 /**
- * Retains [source] as the original APK at [target]. Ephemeral inputs are moved directly into
- * place to avoid rewriting the file, while non-temporary inputs are copied through staging.
+ * Retains the APK at [source] as [target]. Ephemeral files are moved directly into place to avoid
+ * rewriting them, while others are copied through staging.
  */
-internal fun retainOriginalApk(source: File, target: File, moveSource: Boolean) {
+internal fun retainApk(source: File, target: File, moveSource: Boolean) {
     // Copy file if source is different, and move it into place only once written in full
     if (source != target) {
         if (moveSource) moveIntoPlace(source, target)
@@ -167,7 +168,8 @@ class OriginalApkRepository(
     private fun ApkIdentity?.declaredVersion(): String? = this?.versionName?.takeUnless { it.isBlank() }
 
     /**
-     * Whether the saved original of [packageName] already stands for [file] of [version]. A split
+     * Whether the saved original of [packageName] already stands for [file] of [version]. One built
+     * for another architecture does not, unless it runs on this device and [file] does not. A split
      * archive still replaces a merged APK, which a mount cannot restore the stock app from, and a
      * signed APK replaces one saved without its signing block.
      */
@@ -176,6 +178,10 @@ class OriginalApkRepository(
             ?.let { File(it.filePath) }
             ?: return@withContext false
         when {
+            ApkArchitectureResolver.resolve(saved) != ApkArchitectureResolver.resolve(file) ->
+                ApkArchitectureResolver.abisForeignToDevice(saved).isEmpty() &&
+                    ApkArchitectureResolver.abisForeignToDevice(file).isNotEmpty()
+
             SplitArchive.isSplitArchive(saved) -> true
             SplitArchive.isSplitArchive(file) -> false
             else -> NativeLibs.hasSigningBlock(saved) || !NativeLibs.hasSigningBlock(file)
@@ -240,7 +246,7 @@ class OriginalApkRepository(
             }.getOrDefault(false)
 
             when {
-                !stripped -> retainOriginalApk(sourceFile, targetFile, moveSource)
+                !stripped -> retainApk(sourceFile, targetFile, moveSource)
                 // Written anew rather than moved, so the temporary input goes as a move would take it
                 moveSource && sourceFile != targetFile -> sourceFile.delete()
             }

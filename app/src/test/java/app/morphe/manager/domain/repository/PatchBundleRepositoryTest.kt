@@ -19,10 +19,15 @@ import app.morphe.manager.di.repositoryModule
 import app.morphe.manager.di.serviceModule
 import app.morphe.manager.di.workerModule
 import app.morphe.manager.domain.bundles.BundleUpdateResult
+import app.morphe.manager.domain.bundles.FirstPatches
+import app.morphe.manager.domain.bundles.PATCHED_APP
 import app.morphe.manager.domain.bundles.PatchBundleSource
 import app.morphe.manager.domain.bundles.RemotePatchBundle
 import app.morphe.manager.domain.bundles.RemoteSourceRejection
 import app.morphe.manager.domain.bundles.RemoteUrlCheck
+import app.morphe.manager.domain.bundles.UpdatedPatches
+import app.morphe.manager.domain.bundles.addSource
+import app.morphe.manager.domain.bundles.bundleOf
 import app.morphe.manager.domain.bundles.makeBundlesDeletable
 import app.morphe.manager.domain.bundles.makeReplaceable
 import app.morphe.manager.domain.manager.AutoUpdates
@@ -490,15 +495,24 @@ class PatchBundleRepositoryTest {
     }
 
     @Test
-    fun `a build records its sources in the order the user arranged them`() = test {
-        val first = addSource("first")
-        val second = addSource("second")
-        val selection = mapOf(first to setOf("a"), second to setOf("b"))
+    fun `an app takes its sources in the order the user arranged them`() = test {
+        val first = repository.addSource(bundleOf(FirstPatches::class))
+        val second = repository.addSource(bundleOf(UpdatedPatches::class))
+        suspend fun order() = repository.scopedBundleInfo(PATCHED_APP, version = null).map { it.uid }
+        assertEquals(listOf(first, second), order())
+
+        // Turned off and on again, its patches are read after those of the other
+        val turnedOff = repository.sources.value.single { it.uid == first }
+        repository.disable(turnedOff)
+        repository.snapshot.first { first !in it?.enabledInfo.orEmpty() }
+        assertEquals(listOf(second), order())
+        repository.disable(repository.sources.value.single { it.uid == first })
+        repository.snapshot.first { first in it?.enabledInfo.orEmpty() }
+        assertEquals(listOf(first, second), order())
 
         repository.reorderBundles(listOf(second, first))
         repository.sources.first { sources -> sources.map { it.uid }.indexOf(second) < sources.map { it.uid }.indexOf(first) }
-
-        assertEquals(listOf(second, first), repository.snapshotSelection(selection).bundles.map { it.bundleUid })
+        assertEquals(listOf(second, first), order())
     }
 
     @Test

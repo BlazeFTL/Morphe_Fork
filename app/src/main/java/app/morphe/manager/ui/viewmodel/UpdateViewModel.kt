@@ -12,7 +12,6 @@ package app.morphe.manager.ui.viewmodel
 
 import android.app.Application
 import android.util.Log
-import androidx.annotation.StringRes
 import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -25,6 +24,7 @@ import app.morphe.manager.domain.installer.ApkInstaller
 import app.morphe.manager.domain.installer.InstallCancelledException
 import app.morphe.manager.domain.installer.InstallResult
 import app.morphe.manager.domain.installer.InstallerManager
+import app.morphe.manager.domain.installer.SessionInstaller
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.ManagerUpdateRepository
 import app.morphe.manager.network.api.ReleaseAPI
@@ -35,6 +35,7 @@ import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.notification.reportingFailure
 import app.morphe.manager.service.ForegroundWork
 import app.morphe.manager.ui.model.UpdateDownload
+import app.morphe.manager.ui.model.installFailureText
 import app.morphe.manager.util.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.SharingStarted
@@ -59,6 +60,7 @@ class UpdateViewModel(
     private val prefs: PreferencesManager,
     private val installerManager: InstallerManager,
     private val apkInstaller: ApkInstaller,
+    private val sessionInstaller: SessionInstaller,
     private val pm: PM,
     private val foregroundWork: ForegroundWork
 ) : ViewModel() {
@@ -71,6 +73,10 @@ class UpdateViewModel(
     /** Whether the download is held up by the device being offline. */
     val waitingForNetwork: StateFlow<Boolean> = networkInfo
         .offlineWhile(snapshotFlow { state == State.DOWNLOADING })
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Whether the install waits for the user in an installer that went on without a screen. */
+    val awaitsConfirmation: StateFlow<Boolean> = sessionInstaller.awaitingConfirmation
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** What ended the last download or install, until the next one starts. */
@@ -87,6 +93,10 @@ class UpdateViewModel(
     // True while an update check is in flight, so the screen can tell a check that is still
     // resolving apart from one that resolved to nothing
     var isCheckingForUpdate by mutableStateOf(true)
+        private set
+
+    // Whether the last check could not be made, which says nothing about the release it was for
+    var hasCheckFailed by mutableStateOf(false)
         private set
 
     // Releases the changelog opens with, newest first: those an available update brings,
@@ -122,6 +132,7 @@ class UpdateViewModel(
     init {
         viewModelScope.launch {
             managerUpdateRepository.lastCheck.collect { check ->
+                hasCheckFailed = check == AppUpdateCheck.Failed
                 when (check) {
                     is AppUpdateCheck.Available -> onRelease(check.asset)
                     AppUpdateCheck.UpToDate -> onRelease(null)
@@ -171,8 +182,8 @@ class UpdateViewModel(
     }
 
     /**
-     * Re-runs the update check. Offered when the check resolved nothing, which happens while
-     * a release is announced but its APK is still uploading.
+     * Re-runs the update check. Offered when the check resolved nothing, which happens when it
+     * failed or while a release is announced but its APK is still uploading.
      */
     fun retryUpdateCheck() {
         if (isCheckingForUpdate) return
@@ -228,17 +239,13 @@ class UpdateViewModel(
         }
 
         val apk = managerUpdateRepository.downloadedApk
-        val plan = installerManager.resolvePlanWithStatus(
-            apk,
-            app.packageName
-        ).plan
-
-        (plan as? InstallerManager.InstallPlan.External)?.let {
-            messages.show(R.string.installer_external_launched, it.installerLabel)
-        }
         state = State.INSTALLING
         try {
             foregroundWork.hold(OngoingContent(app.getText(R.string.installing_manager_update))).use {
+                val plan = planFor(apk)
+                (plan as? InstallerManager.InstallPlan.External)?.let {
+                    messages.show(R.string.installer_external_launched, it.installerLabel)
+                }
                 handleInstallResult(apkInstaller.install(plan, apk, app.packageName), apk)
             }
         } catch (_: InstallCancelledException) {
@@ -248,6 +255,20 @@ class UpdateViewModel(
             if (error is CancellationException) throw error
             failInstall(error.simpleMessage().orEmpty())
         }
+    }
+
+    /** Brings back the installer the install waits on. */
+    fun reopenInstaller() = sessionInstaller.reopenConfirmation()
+
+    /** Gives up on the install the installer waits on. */
+    fun cancelInstall() = sessionInstaller.cancelConfirmation()
+
+    /** How [apk] is installed: through the preferred installer, or the system one where that can't be used. */
+    private suspend fun planFor(apk: File): InstallerManager.InstallPlan {
+        val preferred = installerManager.getPreferredToken()
+        val isUsable = installerManager.availability(preferred).available
+        val token = if (isUsable) preferred else InstallerManager.Token.Internal
+        return installerManager.planFor(token, apk, app.packageName)
     }
 
     /** Ends the attempt in [State.FAILED], telling [userMessage] in place of [message] outside its screen. */
@@ -273,6 +294,12 @@ class UpdateViewModel(
         if (!isScreenShown) messages.show(message)
     }
 
+    /** [failInstall] with what the installer turned the update down for. */
+    private fun failInstallFor(reason: String?) {
+        val message = app.resources.installFailureText(reason)
+        failInstall(message, userMessage = message)
+    }
+
     private suspend fun handleInstallResult(result: InstallResult, apk: File) {
         // Asked only once Android refused, as a device with its signature check turned off installs it
         val keys = if (result is InstallResult.Conflict || result is InstallResult.Failure) {
@@ -296,8 +323,8 @@ class UpdateViewModel(
                 state = State.SUCCESS
                 showOutsideScreen(app.getString(R.string.install_app_success))
             }
-            is InstallResult.Conflict -> failInstall(result.message ?: app.getString(R.string.installer_hint_generic))
-            is InstallResult.Failure -> failInstall(result.message ?: app.getString(R.string.patcher_unknown_error))
+            is InstallResult.Conflict -> failInstallFor(result.message)
+            is InstallResult.Failure -> failInstallFor(result.message)
             is InstallResult.Unconfirmed -> {
                 val timedOut = app.getString(R.string.installer_external_timeout, result.installerLabel)
                 failInstall(timedOut, userMessage = timedOut)
@@ -438,12 +465,12 @@ class UpdateViewModel(
         olderEntriesFailed = false
     }
 
-    enum class State(@param:StringRes val title: Int) {
-        CAN_DOWNLOAD(R.string.update_available),
-        DOWNLOADING(R.string.downloading_manager_update),
-        CAN_INSTALL(R.string.ready_to_install_update),
-        INSTALLING(R.string.installing_manager_update),
-        FAILED(R.string.install_update_manager_failed),
-        SUCCESS(R.string.update_completed)
+    enum class State {
+        CAN_DOWNLOAD,
+        DOWNLOADING,
+        CAN_INSTALL,
+        INSTALLING,
+        FAILED,
+        SUCCESS
     }
 }

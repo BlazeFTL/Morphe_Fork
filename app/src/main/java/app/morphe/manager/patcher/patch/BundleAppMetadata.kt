@@ -35,6 +35,9 @@ data class BundleAppMetadata(
     val signatures: Set<String>?,
     val formFactors: Set<FormFactor> = emptySet(),
 ) {
+    /** Whether a split archive of the app is ruled out, which only a required plain APK does. */
+    val requiresFullApk: Boolean get() = apkFileType == ApkFileType.APK_REQUIRED
+
     companion object {
         /**
          * What the sources call each app: the name an [enabled] source gives it, or else the one

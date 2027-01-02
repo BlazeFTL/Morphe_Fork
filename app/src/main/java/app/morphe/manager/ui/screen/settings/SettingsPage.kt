@@ -55,8 +55,6 @@ fun SettingsPage(
     val search = rememberSearchFieldState()
     val settingsSearch = remember(search) { SettingsSearch { search.query } }
     val searchLabel = stringResource(R.string.settings_search)
-    // Registered inside the page so it outranks the main screen's own back handling
-    SearchFieldBackHandler(search)
 
     PageScaffold(
         header = {
@@ -196,7 +194,7 @@ internal fun SubpageItem(
     subpage: SettingsSubpage,
     onOpen: (Screen) -> Unit,
     modifier: Modifier = Modifier,
-    subtitle: String = stringResource(subpage.summaryRes)
+    subtitle: String? = subpage.summaryRes?.let { stringResource(it) }
 ) {
     SettingsItem(
         onClick = { onOpen(Screen.Settings(subpage)) },

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.morphe.manager.R
 import app.morphe.manager.patcher.patch.PatchSourceRef
+import app.morphe.manager.ui.model.ConflictAnswer
 import app.morphe.manager.ui.model.InstallState
 import app.morphe.manager.ui.screen.home.mark
 import app.morphe.manager.ui.screen.shared.*
@@ -180,8 +181,7 @@ data class PatchedAppSummary(
 /** What the success screen's install controls do with the patched app. */
 class InstallResultActions(
     val onInstall: () -> Unit,
-    val onUninstall: (packageName: String) -> Unit,
-    val onIgnoreSignatureMismatch: () -> Unit,
+    val onSettleConflict: (ConflictAnswer) -> Unit,
     val onOpen: () -> Unit,
     val onShowInstallError: () -> Unit,
     val onReopenInstaller: () -> Unit,
@@ -771,9 +771,7 @@ private fun InstallActions(
     val isInstalled = installState is InstallState.Installed
     val isError = installState is InstallState.Error
     // A conflict no uninstall here clears offers none
-    val conflictPackageName = (installState as? InstallState.Conflict)
-        ?.takeIf { it.canUninstall }
-        ?.packageName
+    val leadsWithUninstall = (installState as? InstallState.Conflict)?.canUninstall == true
 
     FoldingColumn(spacing = Defaults.SpaceMedium, horizontalAlignment = Alignment.CenterHorizontally) {
         // One connected group, so the file buttons read as part of the install rather than as a
@@ -820,7 +818,7 @@ private fun InstallActions(
                                 R.string.installing_ellipsis
                             }
                             isInstalled -> R.string.open
-                            conflictPackageName != null -> R.string.uninstall
+                            leadsWithUninstall -> R.string.uninstall
                             isError -> R.string.retry
                             usingMountInstall -> R.string.mount
                             else -> R.string.install
@@ -828,18 +826,18 @@ private fun InstallActions(
                     ),
                     icon = when {
                         isInstalled -> MaterialSymbols.Rounded.Open_in_new.autoMirrored
-                        conflictPackageName != null -> MaterialSymbols.RoundedFilled.Delete_forever
+                        leadsWithUninstall -> MaterialSymbols.RoundedFilled.Delete_forever
                         isError -> MaterialSymbols.RoundedFilled.Refresh
                         usingMountInstall -> MaterialSymbols.Rounded.Link
                         else -> MaterialSymbols.Rounded.Install_mobile
                     },
                     failed = failed,
-                    erases = conflictPackageName != null,
+                    erases = leadsWithUninstall,
                     busy = isInstalling,
                     onClick = {
                         when {
                             isInstalled -> actions.onOpen()
-                            conflictPackageName != null -> actions.onUninstall(conflictPackageName)
+                            leadsWithUninstall -> actions.onSettleConflict(ConflictAnswer.UNINSTALL)
                             else -> actions.onInstall()
                         }
                     }
@@ -879,7 +877,7 @@ private fun InstallActions(
         FoldingVisibility(visible = (installState as? InstallState.Conflict)?.canIgnoreSignatureMismatch == true) {
             AppOutlinedButton(
                 text = stringResource(R.string.install_ignore_signature),
-                onClick = actions.onIgnoreSignatureMismatch,
+                onClick = { actions.onSettleConflict(ConflictAnswer.IGNORE_SIGNATURE) },
                 modifier = Modifier.fillMaxWidth()
             )
         }

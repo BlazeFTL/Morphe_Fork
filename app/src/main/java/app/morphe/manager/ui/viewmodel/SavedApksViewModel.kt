@@ -33,6 +33,7 @@ import app.morphe.manager.domain.repository.OriginalApkRepository
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.patcher.util.NativeLibs
 import app.morphe.manager.ui.model.ApkItemData
+import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.selectionKey
 import app.morphe.manager.util.*
 import kotlinx.coroutines.Dispatchers
@@ -95,10 +96,10 @@ abstract class SavedApksViewModel<T : SavedApkRow>(
     /** Deletes the files of [rows], returning whether all of them are gone. */
     protected abstract suspend fun deleteFiles(rows: List<T>): Boolean
 
-    protected abstract fun T.installRequest(file: File): InstallQueueRequest
+    protected abstract fun T.installRequest(file: File): InstallRequest
 
     /** What installs [items] one after another, skipping those whose file is gone. */
-    fun installRequests(items: List<ApkItemData>): List<InstallQueueRequest> =
+    fun installRequests(items: List<ApkItemData>): List<InstallRequest> =
         rowsOf(items).mapNotNull { row -> row.data.file?.takeIf(File::exists)?.let { row.installRequest(it) } }
 
     fun uninstall(items: List<ApkItemData>) {
@@ -246,11 +247,10 @@ class PatchedApksViewModel(
     override suspend fun deleteFiles(rows: List<PatchedApkRow>) =
         installedAppRepository.deleteSavedPatchedApks(rows.map { it.installedApp })
 
-    override fun PatchedApkRow.installRequest(file: File) = InstallQueueRequest(
+    override fun PatchedApkRow.installRequest(file: File) = InstallRequest(
+        app = PatchedApp(installedApp.currentPackageName, installedApp.originalPackageName, data.displayName),
         file = file,
-        appName = data.displayName,
-        originalPackageName = installedApp.originalPackageName,
-        installedApp = installedApp,
+        record = installedApp,
         onPersistApp = { packageName, installType ->
             installedAppRepository.recordReinstall(installedApp, packageName, installType)
             true
@@ -327,10 +327,9 @@ class OriginalApksViewModel(
         return true
     }
 
-    override fun OriginalApkRow.installRequest(file: File) = InstallQueueRequest(
+    override fun OriginalApkRow.installRequest(file: File) = InstallRequest(
+        app = PatchedApp(data.packageName, data.packageName, data.displayName),
         file = file,
-        appName = data.displayName,
-        originalPackageName = data.packageName,
         onPersistApp = { _, _ -> true },
         onInstalled = onInstalledRequest(this)
     )

@@ -8,6 +8,7 @@ package app.morphe.manager.ui.model
 import android.content.pm.PackageInfo
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.data.room.apps.installed.InstalledApp
 import app.morphe.manager.data.room.apps.installed.trackingKey
 import app.morphe.manager.domain.batch.BatchTarget
@@ -57,8 +58,16 @@ data class HomeAppItem(
     /** Package the app goes by on the device, which patching may have changed. */
     val currentPackageName: String get() = installedApp?.currentPackageName ?: packageName
 
+    /**
+     * Whether the saved build can be installed, over the one on the device too. A root mount is left
+     * out while its app is there, as an install would take the mount down.
+     */
+    val canReinstall: Boolean
+        get() = installedApp != null && hasSavedCopy &&
+                (!isInstalledOnDevice || installedApp.installType != InstallType.MOUNT)
+
     /** Whether the patched app is gone from the device while its saved build can bring it back. */
-    val canReinstall: Boolean get() = installedApp != null && !isInstalledOnDevice && hasSavedCopy
+    val canBringBack: Boolean get() = canReinstall && !isInstalledOnDevice
 
     /**
      * Whether a build of the app is at hand, on the device or saved. An install still being checked

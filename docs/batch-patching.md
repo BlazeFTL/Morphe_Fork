@@ -10,8 +10,8 @@ whole set as one queue.
 ## Starting a batch
 
 **From the home screen** - long-press a card to enter multi-select, tap the other apps you
-want, then tap **Patch selected** in the panel at the bottom. While a queue is waiting, the
-button reads **Add to queue** and the apps join it.
+want, then tap **Patch** in the bar at the bottom. While a queue is waiting, the button reads
+**Add to queue** and the apps join it.
 
 **From the launcher** - long-press the Morphe icon and pick **Re-patch outdated apps**. Morphe
 works out which patched apps are behind their patch source and queues those. If everything is
@@ -21,6 +21,9 @@ current, it says so and stays out of your way.
 
 Nothing is patched yet. This list is where every question a normal patch would ask is
 answered, so the run itself never has to stop and wait for you.
+
+Before the list opens, Morphe asks what it asks ahead of any patch: whether to go on with little
+free storage, and whether to update your patches first when a newer version of them is waiting.
 
 <p align="center">
   <img src="images/batch-patching/01-preflight-list.jpg" width="320" alt="Preflight list with two apps ready to patch" />
@@ -34,10 +37,15 @@ its card says so:
 | --- | --- | --- |
 | **No APK available, attach a file** | No saved original, and the installed app cannot be used | **Select APK** and pick where it comes from |
 | **Version ... is not supported by the patches** | This APK version is not covered by the patches | **Select APK** for a supported version, or **Patch anyway** |
+| **This APK is built for ..., which this device cannot run** | It has native code for other devices only, so the patched app would not install here | **Select APK** for the build this device runs, or **Proceed anyway** to patch it for another one |
+| **This APK needs Android ... or newer** | This device has an older Android, so the patched app would not install here unless a patch lowers what it needs | **Select APK** for an older version, or **Proceed anyway** |
+| **This is a split APK, while the patches work best with a full one** | The file is a bundle (APKM / APKS / XAPK) | **Select APK** for a full one, or **Proceed anyway** |
 | **This APK may not be the original** | Its signature is not the one the patches expect | **Select APK** for another file, or **Proceed anyway** |
 | **This APK may be damaged or incomplete** | Its signature check fails, most often after a broken download | **Select APK** for another file, or **Proceed anyway** |
+| **The source ... needs a newer version of Morphe** | Its patches are made for a version of Morphe you do not have yet | **Update Morphe**, or leave the patches of that source out with **Choose patches** |
 | **No patches available** | No enabled source has patches for this app | Enable a source, or exclude the app |
 | **None of the available patches is selected** | The source leaves its patches for you to pick | **Choose patches** |
+| **...: fill in all required options** | These patches need a value to work with, and patching stops at the first one without it | **Choose patches** and fill in their options |
 
 **Exclude** keeps an app out of this run, and **Include** brings it back.
 
@@ -59,7 +67,8 @@ and opens the file picker when you come back, so the file lands on the app it wa
 
 **Install when finished** decides what happens after the last app. Off keeps the patched APKs
 so you install them yourself; on hands the whole batch to the installer as soon as patching
-ends.
+ends. If Morphe is in the background by then, only Shizuku and root install go ahead, and the
+rest waits until you come back.
 
 Leaving the list without starting asks whether to **Keep** the queue or **Clear** it. A queue you
 keep waits on the home screen until you start it.
@@ -76,7 +85,7 @@ that depends on the mode you are in:
 - **Expert mode** puts a **Choose patches** button on each card. It opens the same patch list
   the single-app flow uses, with a tab per source, and **Save** writes your choice into the
   queue. A successful run then keeps it as the app's saved selection. The list has the same
-  **Selections** panel as the single-app one, so a selection you built for one source can be
+  **Selections** menu as the single-app one, so a selection you built for one source can be
   copied into another instead of ticked again by hand.
 - **Simple mode** asks which source to use when you tap **Select APK** on an app more than one
   source has patches for, as it does before a single-app patch. Picking one drops the others for
@@ -114,6 +123,11 @@ each card:
 
 - **Installed** - the patched APK is now on the device.
 - **Install failed** - with the reason underneath.
+
+An app already on the device can keep the patched one from being installed, most often because it
+is signed with another key. **Install all** goes past it and installs the rest, then asks about
+each such app in turn and offers to uninstall it first. Skip it and its card stays as
+**Install failed**.
 
 Use **Install all** at the bottom, or the install button on a single card when you only want
 one. An installed app drops out of both: its card swaps the install button for **Open**, and

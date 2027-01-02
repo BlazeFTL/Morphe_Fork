@@ -60,6 +60,9 @@ class PatchPipeline(
                 bundle.options.mapValues { [_, options] -> options.mapValues { [_, value] -> optionValueFromJson(value) } },
                 logger
             )
+            (bundle.patches - patches.keys).forEach {
+                logger.warn("Source ${bundle.uid} has no patch \"$it\", skipping it")
+            }
             patches.filterKeys { it in bundle.patches }.values
         }
         listener.stepCompleted() // Loading patches

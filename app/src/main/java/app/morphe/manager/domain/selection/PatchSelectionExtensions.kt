@@ -77,18 +77,13 @@ object PatchSelectionUtils {
     }
 
     /**
-     * The selected ones of [patches] made for other app versions, those locked on aside, see
+     * The [selected] patches made for other app versions, those locked on aside, see
      * [PatchBundleInfo.Scoped.patchesForOtherVersions].
      */
     fun PatchBundleInfo.Scoped.selectedForOtherVersions(
-        patches: List<Pair<PatchInfo, Boolean>>,
+        selected: Set<String>,
         lockStateOf: (PatchInfo) -> PatchLockState
-    ): List<Pair<PatchInfo, Boolean>> {
-        val otherVersions = patchesForOtherVersions()
-        return patches.filter { [patch, enabled] ->
-            enabled && patch.name in otherVersions && lockStateOf(patch) != PatchLockState.LockedOn
-        }
-    }
+    ): List<PatchInfo> = patches.patchesToDisable(selected intersect patchesForOtherVersions(), lockStateOf)
 
     /**
      * Puts [patches] under [bundleUid], dropping the entry when nothing is left selected.
@@ -117,53 +112,24 @@ object PatchSelectionUtils {
     }
 
     /**
-     * Patch names a bulk enable adds to the [selected] patches of one bundle.
-     *
-     * Universal patches are staged behind the regular ones: applying them blindly is a common
-     * cause of failed patching, so they join the selection only once every regular patch is on
-     * and [universalArmed] confirms that a previous bulk enable already left it that way.
-     * [patches] is the list the user currently sees, so an active search narrows both stages.
+     * The patches of one bundle that turning them all on adds to the [selected] ones, those locked
+     * off left out. Applying universal patches blindly is a common cause of failed patching, so they
+     * wait until every patch made for the app is on.
      */
-    fun bulkEnablePatches(
-        patches: List<Pair<PatchInfo, Boolean>>,
+    fun Collection<PatchInfo>.patchesToEnable(
         selected: Set<String>,
-        universalArmed: Boolean,
         lockStateOf: (PatchInfo) -> PatchLockState
-    ): Set<String> {
-        val selectable = patches.selectable(lockStateOf)
-        val staged = if (universalArmed && selectable.allRegularSelected()) {
-            selectable
-        } else {
-            selectable.filterNot { [patch, _] -> patch.isUniversal }
-        }
-        return selected + staged.map { [patch, _] -> patch.name }
+    ): List<PatchInfo> {
+        val [universal, own] = filter { it.name !in selected && lockStateOf(it) !is PatchLockState.LockedOff }
+            .partition { it.isUniversal }
+        return own.ifEmpty { universal }
     }
 
-    /** True when [bulkEnablePatches] leaves universal patches of [patches] for another tap. */
-    fun bulkEnableHoldsUniversal(
-        patches: List<Pair<PatchInfo, Boolean>>,
-        universalArmed: Boolean,
+    /** The [selected] patches of one bundle that can be turned off, all but those locked on. */
+    fun Collection<PatchInfo>.patchesToDisable(
+        selected: Set<String>,
         lockStateOf: (PatchInfo) -> PatchLockState
-    ): Boolean {
-        val selectable = patches.selectable(lockStateOf)
-        val hasUnselectedUniversal = selectable.any { [patch, enabled] -> patch.isUniversal && !enabled }
-        return hasUnselectedUniversal && !(universalArmed && selectable.allRegularSelected())
-    }
-
-    /**
-     * True when a bulk enable of [this] would turn on at least one universal patch, i.e. the
-     * locked off ones do not count because [bulkEnablePatches] leaves them alone.
-     */
-    fun List<Pair<PatchInfo, Boolean>>.hasUniversalToEnable(
-        lockStateOf: (PatchInfo) -> PatchLockState
-    ) = selectable(lockStateOf).any { [patch, enabled] -> patch.isUniversal && !enabled }
-
-    /** Patches the user is allowed to turn on, i.e. everything except the locked off ones. */
-    private fun List<Pair<PatchInfo, Boolean>>.selectable(lockStateOf: (PatchInfo) -> PatchLockState) =
-        filterNot { [patch, _] -> lockStateOf(patch) is PatchLockState.LockedOff }
-
-    private fun List<Pair<PatchInfo, Boolean>>.allRegularSelected() =
-        none { [patch, enabled] -> !patch.isUniversal && !enabled }
+    ): List<PatchInfo> = filter { it.name in selected && lockStateOf(it) != PatchLockState.LockedOn }
 
     /**
      * Update a single option value in an options map.
@@ -273,6 +239,17 @@ object PatchSelectionUtils {
             )
         } == true
 
+    /** The patches of [selection] that [options] leave without a required value, which patching stops at. */
+    fun List<PatchBundleInfo.Scoped>.patchesMissingOptions(
+        selection: PatchSelection,
+        options: Options
+    ): PatchSelection = associate { bundle ->
+        val selected = selection[bundle.uid].orEmpty()
+        bundle.uid to bundle.patches
+            .filter { it.name in selected && it.hasMissingRequiredOptions(options[bundle.uid]?.get(it.name)) }
+            .mapTo(mutableSetOf()) { it.name }
+    }.filterValues { it.isNotEmpty() }
+
     /**
      * Merge [bundleOptions] into the entry of [bundleUid], replacing whole patches rather than
      * individual keys, so a patch it does not mention keeps the values it already had.
@@ -354,16 +331,6 @@ object PatchSelectionUtils {
 
             if (validOptions.isEmpty()) null else bundleUid to validOptions
         }.toMap()
-    }
-
-    /**
-     * This selection with its bundles in the order of [sourceUids], the one the user arranged them
-     * in. On its own it keeps the order the bundles were ticked in or the database returned them.
-     * Bundles without a source anymore go last.
-     */
-    fun PatchSelection.inSourceOrder(sourceUids: List<Int>): PatchSelection {
-        val positions = sourceUids.withIndex().associate { [index, uid] -> uid to index }
-        return entries.sortedBy { [uid, _] -> positions[uid] ?: Int.MAX_VALUE }.associate { it.toPair() }
     }
 
     /** True when the run draws patches from more than one bundle. */

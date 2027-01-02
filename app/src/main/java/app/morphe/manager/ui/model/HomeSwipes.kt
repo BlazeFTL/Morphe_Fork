@@ -29,7 +29,8 @@ data class HomeSwipes(
         HomeSwipeAction.HIDE -> true
         HomeSwipeAction.WHATS_NEW -> item.installedApp?.currentPackageName in withChangelog
         HomeSwipeAction.OPEN -> item.isInstalledOnDevice
-        HomeSwipeAction.REINSTALL -> item.canReinstall
+        // A swipe is easily made by accident, so it leaves an app on the device alone
+        HomeSwipeAction.REINSTALL -> item.canBringBack
         HomeSwipeAction.DELETE -> item.installedApp != null
         HomeSwipeAction.SWITCH_PAGE,
         HomeSwipeAction.NONE -> false

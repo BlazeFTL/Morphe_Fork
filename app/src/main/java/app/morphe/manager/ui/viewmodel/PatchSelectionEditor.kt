@@ -5,27 +5,35 @@
 
 package app.morphe.manager.ui.viewmodel
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.morphe.manager.R
-import app.morphe.manager.domain.repository.SelectionSetSummary
+import app.morphe.manager.domain.repository.LoadedSelectionSet
+import app.morphe.manager.domain.repository.SelectionSetRepository
+import app.morphe.manager.domain.repository.SelectionSnapshot
 import app.morphe.manager.domain.repository.withoutMutedSources
-import app.morphe.manager.domain.selection.CopySelectionCandidate
+import app.morphe.manager.domain.selection.CopyTarget
 import app.morphe.manager.domain.selection.PatchChanges
 import app.morphe.manager.domain.selection.PatchSelectionUtils
-import app.morphe.manager.domain.selection.PatchSelectionUtils.bulkEnableHoldsUniversal
-import app.morphe.manager.domain.selection.PatchSelectionUtils.bulkEnablePatches
 import app.morphe.manager.domain.selection.PatchSelectionUtils.hasMissingRequiredOptions
 import app.morphe.manager.domain.selection.PatchSelectionUtils.listedWith
 import app.morphe.manager.domain.selection.PatchSelectionUtils.mergeBundleOptions
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesMissingOptions
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToDisable
+import app.morphe.manager.domain.selection.PatchSelectionUtils.patchesToEnable
 import app.morphe.manager.domain.selection.PatchSelectionUtils.resetOptionsForPatch
+import app.morphe.manager.domain.selection.PatchSelectionUtils.restrictTo
 import app.morphe.manager.domain.selection.PatchSelectionUtils.spansMultipleBundles
 import app.morphe.manager.domain.selection.PatchSelectionUtils.togglePatch
 import app.morphe.manager.domain.selection.PatchSelectionUtils.updateOption
 import app.morphe.manager.domain.selection.PatchSelectionUtils.withBundle
 import app.morphe.manager.domain.selection.PatchTarget
+import app.morphe.manager.domain.selection.SelectionCopy
+import app.morphe.manager.notification.MessageAction
+import app.morphe.manager.notification.MessageHandle
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.patcher.patch.PatchBundleInfo
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.patchesByName
@@ -37,16 +45,49 @@ import app.morphe.manager.patcher.patch.withoutFailingPaths
 import app.morphe.manager.util.Options
 import app.morphe.manager.util.PatchSelection
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+
+/**
+ * What can be done to the patches of [bundle] at once.
+ *
+ * @param isRecommended Whether it selects just what it recommends.
+ * @param enablesUniversal Whether universal patches are all that is left to turn on.
+ */
+@Immutable
+data class SourceActions(
+    val bundle: PatchBundleInfo.Scoped,
+    val isRecommended: Boolean,
+    val canEnable: Boolean,
+    val enablesUniversal: Boolean,
+    val canDisable: Boolean
+)
+
+/**
+ * What can be done to a selection as a whole and which of it is in effect, see
+ * [PatchSelectionEditor.actionsFor].
+ *
+ * @param isEmpty Whether no patch is selected, which leaves nothing to narrow the list to or to keep.
+ * @param isNarrowed Whether the list shows the selected patches alone.
+ * @param source What can be done to the source that is open, null while none is.
+ * @param isSaved Whether the saved selection is in effect, null where there is none to go back to.
+ * @param sets The sets of the app, each with whether it is in effect.
+ */
+@Immutable
+data class SelectionActions(
+    val isEmpty: Boolean,
+    val isNarrowed: Boolean,
+    val source: SourceActions?,
+    val isSaved: Boolean?,
+    val sets: List<Pair<LoadedSelectionSet, Boolean>>
+)
 
 /**
  * The patches and options of one app picked by hand, with every edit made on them. Opened anew for
  * each run and each queued app, and held in memory until the run or the queue takes it, so an edit
  * given up changes nothing.
  *
- * @param scope Scope the work of the selection panel runs in, sets and copies read or written.
- * @param panel State of the panel docked under the list, with the sets kept for the app and the
- *   selections a source can be copied from.
+ * @param scope Scope a set is kept in.
  * @param packageName The app the patches are for.
  * @param configurationKey Key the selection is saved under, which a copy leaves out. A clone keeps
  *   one apart from its app's.
@@ -56,6 +97,8 @@ import kotlinx.coroutines.launch
  * @param leadingBundleUid The source chosen for the APK, whose tab leads.
  * @param savedSelection The selection the editor opens with, which restoring it goes back to.
  * @param savedOptions Its options, as switching to a set replaces those too.
+ * @param isFirstRun Whether nothing was picked for the app before, so the editor opens with what the
+ *   sources recommend and there is no selection to go back to.
  * @param changes What the sources changed since the selection was last saved.
  * @param allowIncompatible Whether the run reaches patches that declare other app versions, so bulk
  *   actions offer the same set the selection was built from.
@@ -65,7 +108,7 @@ import kotlinx.coroutines.launch
 class PatchSelectionEditor(
     private val scope: CoroutineScope,
     private val messages: UserMessages,
-    val panel: SelectionPanelController,
+    private val setRepository: SelectionSetRepository,
     val packageName: String,
     val appName: String,
     private val configurationKey: String = packageName,
@@ -74,6 +117,7 @@ class PatchSelectionEditor(
     private val leadingBundleUid: Int? = null,
     private val savedSelection: PatchSelection,
     private val savedOptions: Options,
+    private val isFirstRun: Boolean,
     val changes: PatchChanges,
     val allowIncompatible: Boolean,
     private val target: PatchTarget
@@ -88,11 +132,25 @@ class PatchSelectionEditor(
      */
     val hiddenSources get() = allBundles.size - bundles.size
 
-    /** The patches picked, by source, as the install target's rules last settled them. */
-    var selection by mutableStateOf(savedSelection)
-        private set
+    /**
+     * The patches picked and their options.
+     *
+     * @param setName The set they were last switched to or kept as, however they were edited since.
+     */
+    private data class Choice(val selection: PatchSelection, val options: Options, val setName: String? = null)
 
-    var options by mutableStateOf(savedOptions)
+    private var choice by mutableStateOf(Choice(savedSelection, savedOptions))
+
+    /** The patches picked, by source, as the install target's rules last settled them. */
+    val selection: PatchSelection get() = choice.selection
+
+    val options: Options get() = choice.options
+
+    /**
+     * The patches the list is narrowed to, null while it shows them all. Those selected as it was
+     * narrowed rather than by now, so one turned off keeps its place instead of vanishing mid-edit.
+     */
+    var selectedOnly by mutableStateOf<PatchSelection?>(null)
         private set
 
     /**
@@ -102,16 +160,13 @@ class PatchSelectionEditor(
     var unreadablePaths by mutableStateOf<List<PathValidationResult>>(emptyList())
         private set
 
-    // Bundle and selection left behind by the last "Enable all". Universal patches are applied
-    // only while this still matches the live selection, so any other edit disarms them again
-    private var universalArmedFor by mutableStateOf<Pair<Int, Set<String>>?>(null)
+    // The message on the last change to the selection as a whole, which offers to undo it
+    private var lastReport: MessageHandle? = null
 
     private val patchesByName = allBundles.patchesByName()
 
-    init {
-        // Kept by the page of the last edit as it left
-        panel.close()
-    }
+    /** The sets kept for the app, with what they hold of the patches it is offered. */
+    val sets: Flow<List<LoadedSelectionSet>> = setRepository.setsOf(packageName, patchesByName)
 
     /**
      * All patches per bundle with their enabled state, in the order the page lists them, see
@@ -129,15 +184,20 @@ class PatchSelectionEditor(
      * counter, the multiple-sources warning, the patches handed to the patcher - reads this
      * instead, or it would answer for a source the run never reaches.
      */
-    val runSelection: PatchSelection
-        get() {
-            if (hiddenSources == 0) return selection
-            val shown = bundles.mapTo(mutableSetOf()) { it.uid }
-            return selection.filterKeys { it in shown }
-        }
+    val runSelection: PatchSelection get() = selection.shown()
+
+    /** This selection without the sources held back. */
+    private fun PatchSelection.shown(): PatchSelection {
+        if (hiddenSources == 0) return this
+        val shown = bundles.mapTo(mutableSetOf()) { it.uid }
+        return filterKeys { it in shown }
+    }
 
     /** Total number of currently selected patches across all bundles. */
     val totalSelectedCount: Int get() = runSelection.values.sumOf { it.size }
+
+    /** The patches of [runSelection] with a required option left empty. */
+    val patchesMissingOptions: PatchSelection get() = bundles.patchesMissingOptions(runSelection, options)
 
     /** True when patches from more than one bundle are selected (triggers warning on proceed). */
     val hasMultipleBundles: Boolean get() = runSelection.spansMultipleBundles()
@@ -150,14 +210,39 @@ class PatchSelectionEditor(
      */
     fun lockState(patch: PatchInfo): PatchLockState = target.lockState(patch, singleBundle = !hasMultipleBundles)
 
-    /** Takes [selection] as edited, settled by the install target's rules for the sources shown. */
-    private fun update(selection: PatchSelection) {
-        this.selection = target.applyTo(selection, bundles)
+    /** This choice as the install target's rules settle it for the sources shown. */
+    private fun Choice.settled() = copy(selection = target.applyTo(selection, bundles))
+
+    /** This choice with [patches] as what [bundleUid] has selected. */
+    private fun Choice.withPatches(bundleUid: Int, patches: Set<String>) =
+        copy(selection = selection.withBundle(bundleUid, patches))
+
+    /** Takes [next] in place of the whole choice. A narrowed list goes on with what that selects. */
+    private fun take(next: Choice) {
+        // A set or a copy can come from a run that targeted another installer
+        choice = next.settled()
+        if (selectedOnly != null) selectedOnly = selection.takeIf { totalSelectedCount > 0 }
     }
 
-    /** Replaces what [bundleUid] has selected with [patches]. */
-    private fun replaceBundle(bundleUid: Int, patches: Set<String>) {
-        update(selection.withBundle(bundleUid, patches))
+    /** Takes [next] as [take] does, and has [report] tell of it with a way back where it changed anything. */
+    private fun switchTo(next: Choice, report: (undo: MessageAction?) -> MessageHandle) {
+        val former = choice
+        take(next)
+        val changed = selection != former.selection || options != former.options
+        // Undoing the change before this one would take both back
+        withdrawUndo()
+        lastReport = report(if (changed) MessageAction(R.string.undo) { take(former) } else null)
+    }
+
+    /** Takes back the offer to undo the last change, which makes no sense away from the patches. */
+    fun withdrawUndo() {
+        lastReport?.dismiss()
+        lastReport = null
+    }
+
+    /** Narrows the list to the patches selected now, or shows them all again. */
+    fun toggleSelectedOnly() {
+        selectedOnly = if (selectedOnly == null) selection else null
     }
 
     /** Toggles a patch, from a bundle that may have nothing selected yet. */
@@ -167,67 +252,93 @@ class PatchSelectionEditor(
         val selected = patchName in selection[bundleUid].orEmpty()
         if (patch != null && lockState(patch).blocksToggle(selected)) return
 
-        update(selection.togglePatch(bundleUid, patchName))
+        choice = choice.copy(selection = selection.togglePatch(bundleUid, patchName)).settled()
     }
 
-    /**
-     * Selects every patch in [patches], the list the page currently shows, so an active search
-     * narrows both stages. Locked off patches are skipped, and universal patches are staged
-     * behind the regular ones for a second call, see [PatchSelectionUtils.bulkEnablePatches].
-     */
-    fun selectAll(bundleUid: Int, patches: List<Pair<PatchInfo, Boolean>>) {
-        val selected = selection[bundleUid].orEmpty()
-        replaceBundle(
-            bundleUid,
-            bulkEnablePatches(patches, selected, universalArmed(bundleUid, selected), ::lockState)
+    /** What can be done to the selection as a whole while [openSource] is open, given the [sets]. */
+    fun actionsFor(openSource: PatchBundleInfo.Scoped?, sets: List<LoadedSelectionSet>): SelectionActions {
+        val current = choice.forRun()
+        return SelectionActions(
+            isEmpty = totalSelectedCount == 0,
+            isNarrowed = selectedOnly != null,
+            source = openSource?.let { source ->
+                val toEnable = toEnable(source.uid)
+                SourceActions(
+                    bundle = source,
+                    isRecommended = choice.withPatches(source.uid, recommended(source.uid)).forRun() == current,
+                    canEnable = toEnable.isNotEmpty(),
+                    enablesUniversal = toEnable.firstOrNull()?.isUniversal == true,
+                    canDisable = toDisable(source.uid).isNotEmpty()
+                )
+            },
+            isSaved = if (hasSavedSelection) Choice(savedSelection, savedOptions).forRun() == current else null,
+            sets = sets.map { it to (it.asChoice().forRun() == current) }
         )
-        // Armed against what the availability rules left behind, so the next tap sees the
-        // selection it is compared to
-        universalArmedFor = bundleUid to selection[bundleUid].orEmpty()
     }
 
-    /** True when the next [selectAll] holds universal patches back for another tap. */
-    fun selectAllHoldsUniversal(bundleUid: Int, patches: List<Pair<PatchInfo, Boolean>>): Boolean {
-        val selected = selection[bundleUid].orEmpty()
-        return bulkEnableHoldsUniversal(patches, universalArmed(bundleUid, selected), ::lockState)
+    /** What a run would take of this choice: the patches of the sources shown, with the options of these alone. */
+    private fun Choice.forRun(): SelectionSnapshot {
+        val patches = settled().selection.shown().filterValues { it.isNotEmpty() }
+        return SelectionSnapshot(patches, options.restrictTo(patches))
     }
 
-    private fun universalArmed(bundleUid: Int, selected: Set<String>) =
-        universalArmedFor == (bundleUid to selected)
+    private fun LoadedSelectionSet.asChoice() = Choice(snapshot.patches, snapshot.options, setName = name)
 
-    /** Deselects every patch in [patches] but the locked on ones. */
-    fun deselectAll(bundleUid: Int, patches: List<Pair<PatchInfo, Boolean>>) {
-        val removed = patches
-            .filterNot { [patch, _] -> lockState(patch) == PatchLockState.LockedOn }
-            .mapTo(mutableSetOf()) { [patch, _] -> patch.name }
-        replaceBundle(bundleUid, selection[bundleUid].orEmpty() - removed)
+    private fun toEnable(bundleUid: Int): List<PatchInfo> =
+        patchesOf(bundleUid).values.patchesToEnable(selection[bundleUid].orEmpty(), ::lockState)
+
+    private fun toDisable(bundleUid: Int): List<PatchInfo> =
+        patchesOf(bundleUid).values.patchesToDisable(selection[bundleUid].orEmpty(), ::lockState)
+
+    /**
+     * Turns on the patches [bundleUid] has for the app or, once those are all on, its universal
+     * ones, see [PatchSelectionUtils.patchesToEnable].
+     */
+    fun enableAll(bundleUid: Int) {
+        val enabled = toEnable(bundleUid).mapTo(mutableSetOf()) { it.name }
+        switchTo(choice.withPatches(bundleUid, selection[bundleUid].orEmpty() + enabled)) { undo ->
+            messages.showCount(R.plurals.expert_mode_patches_enabled, enabled.size, undo)
+        }
+    }
+
+    /** Turns off every patch of [bundleUid] but the locked on ones. */
+    fun disableAll(bundleUid: Int) = disable(bundleUid, toDisable(bundleUid))
+
+    /** Turns [patches] of [bundleUid] off. */
+    fun disable(bundleUid: Int, patches: List<PatchInfo>) {
+        val disabled = patches.mapTo(mutableSetOf()) { it.name }
+        val narrowedTo = selectedOnly
+        switchTo(choice.withPatches(bundleUid, selection[bundleUid].orEmpty() - disabled)) { undo ->
+            messages.showCount(R.plurals.expert_mode_patches_disabled, disabled.size, undo)
+        }
+        // They keep their place in a narrowed list, as one turned off by hand does
+        selectedOnly = narrowedTo
     }
 
     /**
-     * Switches [bundleUid] to what it selects on its own for the install target.
+     * What [bundleUid] selects on its own for the install target.
      *
      * Read from the bundle rather than the page's list, which also carries the patches declaring
      * other app versions so they can be enabled by hand: those belong to the defaults only where
      * the run itself reaches them.
      */
-    fun resetToDefault(bundleUid: Int) {
-        val bundle = bundles.firstOrNull { it.uid == bundleUid } ?: return
-        val defaults = bundle.patchSequence(allowIncompatible)
-            .filter(target::defaultSelected)
-            .mapTo(mutableSetOf()) { it.name }
-        replaceBundle(bundleUid, defaults)
-        panel.defaultsApplied()
+    private fun recommended(bundleUid: Int): Set<String> =
+        bundles.firstOrNull { it.uid == bundleUid }?.let { target.defaultsOf(it, allowIncompatible) }.orEmpty()
+
+    /** Switches [bundleUid] to what it selects on its own for the install target. */
+    fun resetToDefault(bundleUid: Int) = switchTo(choice.withPatches(bundleUid, recommended(bundleUid))) { undo ->
+        messages.show(R.string.expert_mode_reset_to_default_done, action = undo)
     }
 
     /** The patch the options of [patchName] in [bundleUid] are set for, or null when the source holds none. */
     fun patch(bundleUid: Int, patchName: String): PatchInfo? = patchesOf(bundleUid)[patchName]
 
     fun updateOption(bundleUid: Int, patchName: String, optionKey: String, value: Any?) {
-        options = options.updateOption(bundleUid, patchName, optionKey, value)
+        choice = choice.copy(options = options.updateOption(bundleUid, patchName, optionKey, value))
     }
 
     fun resetOptions(bundleUid: Int, patchName: String) {
-        options = options.resetOptionsForPatch(bundleUid, patchName)
+        choice = choice.copy(options = options.resetOptionsForPatch(bundleUid, patchName))
     }
 
     /** Tells the user leaving the options of a picked patch where a required one is still unfilled. */
@@ -240,13 +351,11 @@ class PatchSelectionEditor(
     }
 
     /** Whether there is a selection to restore, the one the editor opened with. */
-    val hasSavedSelection get() = savedSelection.values.any { it.isNotEmpty() }
+    private val hasSavedSelection get() = !isFirstRun && savedSelection.values.any { it.isNotEmpty() }
 
     /** Puts back the selection the editor opened with, every source at once. */
-    fun restoreSaved() {
-        update(savedSelection)
-        options = savedOptions
-        panel.restored()
+    fun restoreSaved() = switchTo(Choice(savedSelection, savedOptions)) { undo ->
+        messages.show(R.string.expert_mode_restore_saved_done, action = undo)
     }
 
     /**
@@ -259,36 +368,27 @@ class PatchSelectionEditor(
      */
     fun revealHiddenSources() {
         bundles = allBundles
+        // Their tabs are what was asked for, and a narrowed list would leave out the unused ones
+        selectedOnly = null
     }
 
-    /** Loads what [targetBundleUid] can copy its selection from. */
-    fun loadCopyCandidates(targetBundleUid: Int) {
-        panel.loadCandidates(
-            scope = scope,
-            targetPackageName = configurationKey,
-            targetBundleUid = targetBundleUid,
-            targetPatchNames = patchesOf(targetBundleUid).keys
-        )
-    }
+    /** What [bundle] gives the app, for another selection to be copied into. */
+    fun copyTarget(bundle: PatchBundleInfo.Scoped) = CopyTarget(
+        packageName = packageName,
+        appName = appName,
+        bundleUid = bundle.uid,
+        sourceName = bundle.name,
+        formFactor = bundle.formFactor,
+        configurationKey = configurationKey
+    )
 
-    /**
-     * Copies the selection of [candidate] into the source the panel loaded candidates for. Changes
-     * reach the database only when the user proceeds.
-     */
-    fun applyCopy(candidate: CopySelectionCandidate) {
-        val targetBundleUid = panel.copyTargetUid ?: return
-
-        scope.launch {
-            val copied = panel.resolveCopy(
-                candidate = candidate,
-                targetPatches = patchesOf(targetBundleUid)
-            ) ?: return@launch
-
-            // The copy comes from a run that may have targeted another installer
-            replaceBundle(targetBundleUid, copied.patches)
-            options = options.mergeBundleOptions(targetBundleUid, copied.options)
-
-            panel.copied(copied.patches.size)
+    /** Switches a source to what [copy] brings into it. Changes reach the database only when the user proceeds. */
+    fun applyCopy(copy: SelectionCopy) {
+        val bundleUid = copy.into.bundleUid
+        val next = choice.withPatches(bundleUid, copy.patches)
+            .copy(options = options.mergeBundleOptions(bundleUid, copy.options))
+        switchTo(next) { undo ->
+            messages.showCount(R.plurals.expert_mode_copy_from_bundle_done, copy.patches.size, undo)
         }
     }
 
@@ -296,13 +396,18 @@ class PatchSelectionEditor(
      * Switches every source to what [set] holds, a source it leaves out left unused. Covers every
      * source the app has patches in, the hidden ones included.
      */
-    fun applySet(set: SelectionSetSummary) {
-        scope.launch {
-            val snapshot = panel.resolveSet(set, allBundles)
-            update(snapshot.patches)
-            options = snapshot.options
-            panel.applied(set)
-        }
+    fun applySet(set: LoadedSelectionSet) = switchTo(set.asChoice()) { undo ->
+        messages.show(R.string.selection_set_applied, set.name, action = undo)
+    }
+
+    /**
+     * The name a set is offered to be kept under: that of the set last switched to or kept, or of the
+     * one among [sets] the editor opened with. Empty where the selection comes from none.
+     */
+    fun nameForSet(sets: List<LoadedSelectionSet>): String {
+        choice.setName?.let { return it }
+        val saved = Choice(savedSelection, savedOptions).forRun()
+        return sets.find { it.asChoice().forRun() == saved }?.name.orEmpty()
     }
 
     /**
@@ -310,16 +415,11 @@ class PatchSelectionEditor(
      * of it.
      */
     fun saveSet(name: String) {
-        panel.saveSet(scope, packageName, name, runSelection, options)
-    }
-
-    fun deleteSet(set: SelectionSetSummary) {
-        panel.deleteSet(scope, set)
-    }
-
-    /** Names [set] [name], in place of any other set of the app under that name. */
-    fun renameSet(set: SelectionSetSummary, name: String) {
-        panel.renameSet(scope, set, name)
+        scope.launch {
+            setRepository.save(packageName, name, runSelection, options)
+            choice = choice.copy(setName = name)
+            messages.show(R.string.selection_set_saved, name)
+        }
     }
 
     /** Raises [failures] over the selection, for the user to fix or drop before the run goes on. */
@@ -337,10 +437,10 @@ class PatchSelectionEditor(
      * declare and the selection is saved without them as well.
      */
     fun dropUnreadablePaths() {
-        options = options.withoutFailingPaths(unreadablePaths)
+        choice = choice.copy(options = options.withoutFailingPaths(unreadablePaths))
         unreadablePaths = emptyList()
     }
 
-    /** Patch schema of [bundleUid], which a copied selection is filtered against. */
+    /** The patches [bundleUid] has for the app, by name. */
     private fun patchesOf(bundleUid: Int): Map<String, PatchInfo> = patchesByName[bundleUid].orEmpty()
 }

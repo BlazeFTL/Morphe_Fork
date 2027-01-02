@@ -73,7 +73,12 @@ fun SourceAppsScreen(
         header = {
             PageHeader(
                 title = source.displayTitle,
-                subtitle = stringResource(R.string.expert_mode_selected_count, broughtApps.size, apps.size),
+                subtitle = pluralStringResource(
+                    R.plurals.sources_apps_brought_count,
+                    apps.size,
+                    broughtApps.size.toString(),
+                    apps.size.toString()
+                ),
                 subtitleLoading = state == null,
                 onBack = onBack,
                 search = search,
@@ -105,8 +110,6 @@ fun SourceAppsScreen(
         },
         accentColor = rememberSourceHeaderColor(source)
     ) {
-        SearchFieldBackHandler(search)
-
         PageBody(loading = state == null) {
             PageLazyList(
                 query = search.query,

@@ -14,8 +14,10 @@ import app.morphe.manager.data.room.selection.SelectionSetPatch
 import app.morphe.manager.patcher.patch.PatchInfo
 import app.morphe.manager.util.Options
 import app.morphe.manager.util.PatchSelection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 
@@ -34,6 +36,11 @@ data class SelectionSnapshot(
     val patches: PatchSelection,
     val options: Options
 )
+
+/** A set as it can be switched to, holding only what the sources still offer its app. */
+data class LoadedSelectionSet(val name: String, val snapshot: SelectionSnapshot) {
+    val patchCount get() = snapshot.patches.values.sumOf { it.size }
+}
 
 /**
  * A set as it is stored, its option values still serialized, for a backup to carry. Keyed by
@@ -63,9 +70,13 @@ class SelectionSetRepository(db: AppDatabase) {
         }.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
-    /** The sets of [packageName], in name order. */
-    fun summariesFor(packageName: String): Flow<List<SelectionSetSummary>> =
-        summaries.map { sets -> sets.filter { it.packageName == packageName } }.distinctUntilChanged()
+    /** The sets of [packageName] in name order, each read against [bundlePatches] as [load] does. */
+    fun setsOf(packageName: String, bundlePatches: Map<Int, Map<String, PatchInfo>>): Flow<List<LoadedSelectionSet>> =
+        summaries
+            .map { sets -> sets.filter { it.packageName == packageName } }
+            .distinctUntilChanged()
+            .map { sets -> sets.map { LoadedSelectionSet(it.name, load(it.uid, bundlePatches)) } }
+            .flowOn(Dispatchers.Default)
 
     /**
      * Keeps [selection] and [options] under [name] for [packageName], in place of any set it already

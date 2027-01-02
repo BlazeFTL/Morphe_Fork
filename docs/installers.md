@@ -58,8 +58,11 @@ it, with buttons to request permission or open that app.
 
 Any installer app detected on your system also shows up in the list. Morphe hands the APK
 over and waits for the app to show up installed, since these installers report nothing back.
-If it is not installed after about a minute spent in Morphe, the install counts as unconfirmed
-and you can try again.
+Closing the installer without installing counts as canceled.
+
+Some installers go on in the background instead and ask from a notification. Morphe then offers
+to open the installer again or to cancel, and after about a minute spent in Morphe the install
+counts as unconfirmed. If you finish it later, the app still turns up as installed in Morphe.
 
 ## The shared options
 
@@ -89,7 +92,8 @@ Morphe shows this warning and asks you to confirm before enabling the option.
   itself, which means replacing a build Morphe put there, with the same signature. Anything
   else waits for you to tap **Install**.
 - **Ask which installer** - every install asks which installer to use, the default one
-  preselected. A root mount needs no installer, so it waits for you to tap **Mount**.
+  preselected. Several apps installed at once are asked about together. A root mount needs no
+  installer, so it waits for you to tap **Mount**.
 - **Install manually** - nothing happens until you tap **Install**, which uses the default
   installer, or **Mount** for a root mount.
 

@@ -76,7 +76,6 @@
     <string name="home_sources_are_loading">Sources are loading, please wait…</string>
     <string name="home_sources_no_patches">None of the enabled sources has patches</string>
     <string name="home_search_apps">Search apps</string>
-    <string name="list_options_title">Sort and filter</string>
     <string name="list_options_state_description">Sorted by %1$s, filtered by %2$s</string>
     <!-- Orders every sortable list offers -->
     <string name="list_sort_manual">Manual</string>
@@ -197,7 +196,7 @@
     <string name="sources_management_export_patches_failed">Failed to export patches file</string>
     <string name="sources_management_failed_to_open_url">Failed to open URL</string>
     <string name="sources_apps">Apps</string>
-    <string name="sources_apps_description">Ticked apps come from this source. Tap an app to leave it out or bring it back, swipe it to see its patches. An app no source brings leaves the home screen, unless you patched it</string>
+    <string name="sources_apps_description">Ticked apps come from this source. An app no source brings leaves the home screen, unless you patched it</string>
     <string name="sources_apps_brought">Brought by this source</string>
     <string name="sources_apps_left_out">Left out of this source</string>
     <!-- Under an app left out of a source that keeps its home screen card because the user has patched it -->
@@ -257,7 +256,6 @@
     <string name="sources_dialog_paste_no_links">No links found on the clipboard</string>
     <string name="sources_dialog_local">Local</string>
     <string name="sources_dialog_local_files">Select patch source files</string>
-    <string name="sources_dialog_local_invalid_extension">File must have a .mpp extension</string>
     <!-- %s is the name of the local source that another version of the same bundle replaces -->
     <string name="sources_dialog_local_updates">Updates %s</string>
     <string name="sources_dialog_url_valid">Valid repository or JSON URL</string>
@@ -382,7 +380,8 @@ Choose where to take its APK from"</string>
 
     <!-- Home Screen - Dialog 4: Expert Mode Dialog -->
     <string name="expert_mode_search">Search patches</string>
-    <string name="expert_mode_enable_all_universal_pending">Tap again for universal patches</string>
+    <!-- Turns on every patch of a source that fits any app, once all of those made for this app are on -->
+    <string name="expert_mode_enable_all_universal">Enable universal patches</string>
     <string name="expert_mode_universal_all_warning_title">Enable all universal patches?</string>
     <string name="expert_mode_universal_all_warning_message">Universal patches are not tested together. Enabling all of them at once can cause conflicts, failed patching, or crashes</string>
     <string name="expert_mode_recommended">Recommended patches</string>
@@ -394,6 +393,10 @@ Choose where to take its APK from"</string>
     <string name="expert_mode_form_factor_mobile">For the phone build</string>
     <string name="expert_mode_saved_selection">Saved selection</string>
     <string name="expert_mode_restore_saved_done">Saved selection restored</string>
+    <!-- Opens the saved selections of other apps and sources, to take one over -->
+    <string name="expert_mode_copy_selection">Copy another selection</string>
+    <!-- Heads the actions that change what is selected from every source of the app at once -->
+    <string name="expert_mode_all_sources">All sources</string>
     <string name="expert_mode_copy_from_bundle_no_patches">No matching patches in this bundle</string>
     <string name="expert_mode_no_results">No patches found</string>
     <string name="expert_mode_selected_only">Selected patches only</string>
@@ -411,6 +414,9 @@ Choose where to take its APK from"</string>
     <string name="expert_mode_patch_required_by_patches">Applied anyway, required by %s</string>
     <string name="expert_mode_patch_unavailable_for_installer">Not available for the selected install target</string>
     <string name="expert_mode_patch_unavailable_for_architecture">Needs an APK built for %s</string>
+    <string name="expert_mode_missing_options_title">Required options are empty</string>
+    <string name="expert_mode_missing_options_description">These patches need a value to work with, and patching stops at the first one without it</string>
+    <string name="expert_mode_missing_options_fill_in">Fill in</string>
     <string name="expert_mode_multiple_sources_warning_title">Multiple patch sources selected</string>
     <string name="expert_mode_multiple_sources_warning_conflict">Patches from different sources are not made to work together and may conflict or break the app</string>
 
@@ -435,6 +441,11 @@ For the best results, this app recommends patching a &lt;b&gt;full APK&lt;/b&gt;
     <string name="home_foreign_abi_warning_message">"This APK only has native code for &lt;b&gt;%1$s&lt;/b&gt;, which this device (&lt;b&gt;%2$s&lt;/b&gt;) cannot run.
 
 The patched app will not install here. Pick an APK built for this device instead"</string>
+    <string name="home_newer_android_warning_title">APK for a newer Android</string>
+    <!-- "%1$s" and "%2$s" are Android versions, such as 14 -->
+    <string name="home_newer_android_warning_message">"This APK needs &lt;b&gt;Android %1$s&lt;/b&gt; or newer, while this device has &lt;b&gt;Android %2$s&lt;/b&gt;.
+
+The patched app will not install here, unless a patch lowers what it needs. Pick an older version instead"</string>
     <string name="home_dialog_unsupported_version_experimental_label">Experimental</string>
     <string name="home_dialog_unsupported_version_experimental_description">This version has experimental support and may be unstable or incomplete</string>
     <string name="morphe_experimental_app_version_dialog_message">"This version of &lt;b>%s&lt;/b> has early experimental support.
@@ -493,11 +504,9 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="adaptive_icon_select_image">Select image</string>
     <string name="adaptive_icon_change_image">Change image</string>
     <string name="image_load_failed">Couldn\'t load this image</string>
-    <!-- Card of the adaptive icon creator where the picture is placed on the icon -->
+    <!-- Title over what places the picture on the icon in the adaptive icon creator -->
     <string name="adaptive_icon_launcher">Launcher icon</string>
     <string name="adaptive_icon_gesture_hint">Drag to move, pinch to resize</string>
-    <!-- Card of the adaptive icon creator showing the icons as the device draws them -->
-    <string name="adaptive_icon_preview">Preview</string>
     <!-- Caption under the launcher icon in its own colors -->
     <string name="adaptive_icon_standard">Standard</string>
     <!-- Caption under the launcher icon recolored by the system theme -->
@@ -516,12 +525,9 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="adaptive_icon_guide_notification_body">Cut from the visible part of the image and sized like other status bar icons, whatever margin the file has. Adjust it with the slider under the preview. Android shows it in a single color.</string>
     <string name="adaptive_icon_guide_monochrome_title">Themed icon</string>
     <string name="adaptive_icon_guide_monochrome_body">Cut from the image with the same position and size as the launcher icon. On Android 13 and later, launchers with themed icons turned on color it from the wallpaper.</string>
-    <string name="notification_icon_preview">Notification</string>
 
     <!-- Header Creator -->
     <string name="header_creator_create">Create custom header</string>
-    <string name="header_creator_light_theme">Light theme header</string>
-    <string name="header_creator_dark_theme">Dark theme header</string>
     <string name="header_creator_success">Header created successfully</string>
     <string name="header_creator_failed">Failed to create header</string>
     <string name="header_creator_guide">Header creation guide</string>
@@ -533,7 +539,6 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="header_creator_guide_positioning_body">Drag and pinch the image in the editor, or size it with the slider. The dashed box marks where the stock logo sits, and guides appear when the image lines up with it.</string>
 
     <!-- Batch patching -->
-    <string name="batch_patch_action">Patch selected</string>
     <string name="batch_patch_title">Batch patching</string>
     <string name="batch_patch_planning">Preparing the queue…</string>
     <string name="batch_patch_preparing_next">Preparing the next app…</string>
@@ -546,6 +551,12 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_needs_apk">No APK available, attach a file</string>
     <string name="batch_patch_wrong_package">The attached file belongs to %s</string>
     <string name="batch_patch_version_mismatch">Version %s is not supported by the patches</string>
+    <string name="batch_patch_foreign_abi">This APK is built for %s, which this device cannot run</string>
+    <!-- "%s" is an Android version, such as 14 -->
+    <string name="batch_patch_newer_android">This APK needs Android %s or newer</string>
+    <!-- "%s" is the name of a patch source. The button beside it reads "Update Morphe" -->
+    <string name="batch_patch_outdated_manager">The source %s needs a newer version of Morphe</string>
+    <string name="batch_patch_split_archive">This is a split APK, while the patches work best with a full one</string>
     <string name="batch_patch_source_saved">Saved original</string>
     <string name="batch_patch_source_installed">Installed app</string>
     <string name="batch_patch_source_file">Attached file</string>
@@ -553,6 +564,8 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_force_version">Patch anyway</string>
     <string name="batch_patch_force_version_done">Queued anyway, the app may break</string>
     <string name="batch_patch_accept_signature_done">Queued anyway, APK not verified</string>
+    <string name="batch_patch_accept_foreign_abi_done">Queued anyway, APK for another device</string>
+    <string name="batch_patch_accept_newer_android_done">Queued anyway, APK for a newer Android</string>
     <string name="batch_patch_apk_selected">APK selected</string>
     <string name="batch_patch_auto_download_stopped">Automatic APK downloads stopped</string>
     <string name="batch_patch_auto_download_stop">Stop downloads</string>
@@ -563,6 +576,8 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_auto_skip_install_newer">Not downloaded automatically, as the patched app on this device is newer and Android cannot install an older version over it</string>
     <string name="batch_patch_edit_patches">Choose patches</string>
     <string name="batch_patch_state_no_apk">No APK</string>
+    <!-- Badge on a queued app whose APK needs a newer Android than the device has -->
+    <string name="batch_patch_state_newer_android">Newer Android</string>
     <string name="batch_patch_state_no_patches">No patches</string>
     <string name="batch_patch_state_no_selection">None selected</string>
     <string name="batch_patch_no_selection">None of the available patches is selected</string>
@@ -717,7 +732,7 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="patcher_logs_lost">Log output is not kept across app restarts</string>
     <string name="patcher_long_step_warning">This step may take a while. Please wait…</string>
     <string name="patcher_installing_subtitle">Almost ready to rock! 🎸</string>
-    <string name="patcher_awaiting_installer_subtitle">Waiting for the system installer</string>
+    <string name="patcher_awaiting_installer_subtitle">Waiting for the installer</string>
     <string name="patcher_success_title">All done! 🎉</string>
     <string name="patcher_success_subtitle">Your app is patched and installed!</string>
     <string name="patcher_mounted_subtitle">Your app is patched and mounted!</string>
@@ -765,6 +780,7 @@ Uninstalling will permanently erase all app data"</string>
     <string name="batch_patch_option_paths_skipped">Patch option files are missing and will be skipped: %1$s</string>
     <string name="patcher_missing_patches_title">Some patches are gone</string>
     <string name="patcher_missing_patches_description">The saved selection for this app names patches that no enabled source offers anymore. Continuing patches the app without them</string>
+    <string name="patcher_missing_patches_none_left">No enabled source offers any of the patches picked for this app anymore, so there is nothing to patch it with</string>
     <string name="patcher_missing_patches_label">No longer offered</string>
     <string name="patcher_option_paths_gone_title">Patch option files are missing</string>
     <string name="patcher_option_paths_gone_description">One or more patch options point to files that are no longer there. Remove the paths to patch without them, or put the files back and try again</string>
@@ -840,7 +856,6 @@ Uninstalling will permanently erase all app data"</string>
     <!-- Patcher Screen - Other hidden strings -->
     <string name="applying_patches">Applying patches</string>
     <string name="failed_to_execute_patch">Failed to apply %s</string>
-    <string name="plugin_activity_dialog_body">User interaction is required in order to proceed with this plugin</string>
     <string name="patcher_process_killed_message">The system stopped the patcher before it finished, usually to free memory. Close other apps and try again</string>
     <!-- Shown once Morphe is back after it was closed in the middle of patching, for a reason other than low memory. -->
     <string name="patcher_interrupted_message">Morphe was closed before patching finished. Try again</string>
@@ -853,6 +868,9 @@ Uninstalling will permanently erase all app data"</string>
     <!-- Shown when the install itself went well, but Morphe failed to save its own record of the app. -->
     <string name="install_app_not_recorded">The app is installed, but Morphe could not add it to your patched apps</string>
     <string name="install_app_fail">Failed to install app: %s</string>
+    <string name="install_app_fail_with_details">"Failed to install app: %1$s
+
+Details: %2$s"</string>
     <string name="install_ignore_signature">Install anyway</string>
     <string name="install_ignore_signature_description">Keeps the app data, but only works if a root module disables the signature verification of Android</string>
     <string name="uninstall_app_fail">Failed to uninstall app: %s</string>
@@ -928,7 +946,6 @@ Uninstalling will permanently erase all app data"</string>
 
     <!-- Settings - Appearance Tab - Background animation -->
     <string name="settings_appearance_background">Background animation</string>
-    <string name="settings_appearance_background_description">The animation that plays behind the app\'s screens</string>
     <string name="settings_appearance_background_circles">Circles</string>
     <string name="settings_appearance_background_rings">Rings</string>
     <string name="settings_appearance_background_mesh">Mesh</string>
@@ -1003,7 +1020,6 @@ Uninstalling will permanently erase all app data"</string>
     <string name="settings_appearance_repatch_notice">Re-patch notice</string>
     <string name="settings_appearance_repatch_notice_description">Shows a banner when patched apps can be updated</string>
     <string name="settings_appearance_swipes">Card swipes</string>
-    <string name="settings_appearance_swipes_description">Pick what swiping an app card does each way, then try it on this card</string>
     <string name="settings_appearance_swipes_left">Swipe left</string>
     <string name="settings_appearance_swipes_right">Swipe right</string>
     <string name="home_swipe_none">None</string>
@@ -1039,7 +1055,6 @@ Uninstalling will permanently erase all app data"</string>
 
     <!-- Settings - Appearance Tab - App Icon Selector -->
     <string name="settings_appearance_app_icon_selector_title">App icon</string>
-    <string name="settings_appearance_app_icon_selector_description">How Morphe looks on your home screen and in the app drawer</string>
     <string name="settings_appearance_app_icon_default">Default</string>
     <string name="settings_appearance_app_icon_light_2">Sky</string>
     <string name="settings_appearance_app_icon_light_3">Sunset</string>
@@ -1079,7 +1094,6 @@ Uninstalling will permanently erase all app data"</string>
 Patches are not affected: enable pre-release patches for each source in the patch sources list"</string>
     <!-- How far Morphe keeps itself and its patch sources up to date when it opens. A pull to refresh always checks -->
     <string name="settings_auto_updates">Automatic updates</string>
-    <string name="settings_auto_updates_description">What Morphe does about updates when it opens. A pull to refresh always checks</string>
     <string name="settings_auto_updates_download">Download automatically</string>
     <string name="settings_auto_updates_download_description">Checks for updates when Morphe opens and downloads patch updates on any network</string>
     <string name="settings_auto_updates_wifi_only">Download on Wi-Fi only</string>
@@ -1247,10 +1261,9 @@ The image dimensions must be as follows:
     <string name="installer_root_play_store_description">Installs silently with root and sets Google Play Store as the install source</string>
     <string name="installer_shizuku_description">Installs silently using Shizuku or Sui</string>
     <string name="installer_shizuku_play_store_description">Installs silently through Shizuku or Sui and sets Google Play Store as the install source</string>
-    <string name="installer_option_none">No fallback</string>
-    <string name="installer_none_description">No fallback installer is configured</string>
     <string name="installer_status_requires_root">Requires root access</string>
-    <string name="installer_status_not_supported">Not supported for this action</string>
+    <!-- Another app picked as the installer, which was uninstalled or changed since -->
+    <string name="installer_status_app_unavailable">This app is no longer installed or can\'t install APKs</string>
     <string name="installer_status_shizuku_not_installed">Install Shizuku or Sui to use this option</string>
     <string name="installer_status_shizuku_not_running">Start Shizuku or Sui and try again</string>
     <string name="installer_status_shizuku_permission">Grant permission to Morphe from the Shizuku app</string>
@@ -1273,7 +1286,7 @@ The image dimensions must be as follows:
     <string name="installer_reopen">Open installer</string>
     <string name="installer_external_launched">Opening %s…</string>
     <string name="installer_external_timeout">%s did not confirm the installation. Check the other app and try again</string>
-    <string name="installer_external_success">%s reported a successful installation</string>
+    <string name="installer_external_success">Installed with %s</string>
     <string name="installer_unavailable_badge">Installer unavailable</string>
     <string name="installer_unavailable_message">Your preferred installer (%s) is currently unavailable. You can fix the issue and retry, or use the standard installer instead</string>
     <!-- Takes the place of the reason once Shizuku was started, above a "Retry" button -->
@@ -1325,6 +1338,13 @@ Details: %2$s"</string>
     <string name="installer_shizuku_error_signature">Android blocked this because the installed app has a different signature</string>
     <string name="installer_shizuku_error_invalid_apk">Android could not read this APK</string>
     <string name="installer_shizuku_error_user_profile">The system blocked this install. On Xiaomi and similar devices, turn on "Install via USB" in developer options. On a work profile, installs can be restricted by policy</string>
+    <string name="installer_error_storage">There is not enough free storage</string>
+    <string name="installer_error_newer_android">The app needs a newer version of Android</string>
+    <string name="installer_error_outdated_target">The app was made for an Android version too old for this device</string>
+    <string name="installer_error_architecture">The app was built for a different processor architecture</string>
+    <string name="installer_error_missing_library">The app needs a system library this device does not have</string>
+    <string name="installer_error_verification">The app was blocked by a security check such as Play Protect</string>
+    <string name="installer_error_restricted">Installing apps is restricted for this user or by device policy</string>
     <!-- Settings - System Tab - Performance Section -->
     <string name="settings_system_battery_optimization">Battery optimization</string>
     <string name="settings_system_battery_optimization_description">Keeps the patcher running when the app is minimized</string>
@@ -1350,13 +1370,12 @@ Details: %2$s"</string>
     <!-- Settings - System Tab - Import and Export Section -->
     <string name="settings_system_signing_key">Signing key</string>
     <string name="settings_system_signing_key_description">Backs up or restores the key that signs patched apps</string>
-    <string name="settings_system_signing_key_dialog_description">Every app Morphe patches is signed with this key. Keep a copy: without it, patched apps can only be updated after uninstalling them</string>
     <string name="settings_system_signing_key_missing">Morphe creates one with your first patch</string>
     <string name="settings_system_signing_key_created">Created %s</string>
     <string name="settings_system_signing_key_fingerprint">SHA-256 fingerprint</string>
     <!-- "%s" is a date, such as "Dec 23, 2026" -->
     <string name="settings_system_signing_key_copied">Backed up %s</string>
-    <string name="settings_system_signing_key_not_copied">No copy on record yet. Export the key and keep the file somewhere safe</string>
+    <string name="settings_system_signing_key_not_copied">No copy on record yet. Export the key and keep it safe: without it, patched apps can only be updated after uninstalling them</string>
     <string name="settings_system_signing_key_apps">Signed with this key</string>
     <string name="settings_system_signing_key_other_apps">Signed with another key</string>
     <string name="settings_system_signing_key_other_apps_hint">These apps can only be updated with the key they are signed with. Import that key, or uninstall the apps first, which erases their data</string>
@@ -1382,7 +1401,7 @@ Details: %2$s"</string>
     <string name="settings_system_export_keystore_failed">Failed to export keystore</string>
     <string name="settings_system_show_password_field">Show password</string>
     <string name="settings_system_hide_password_field">Hide password</string>
-    <string name="settings_system_morphe_settings">Morphe settings</string>
+    <string name="settings_system_settings_backup">Settings backup</string>
     <string name="settings_system_import_manager_settings_description">Backs up and restores your Morphe settings</string>
     <string name="settings_system_export_manager_settings_title">Export Morphe settings</string>
     <string name="settings_system_export_manager_settings_description">Saves the settings you pick to a file</string>
@@ -1500,12 +1519,12 @@ Details: %2$s"</string>
     <string name="settings_system_selected_patches_section">Selected patches</string>
     <string name="settings_system_no_patches_or_options">No patches or options saved</string>
 
-    <!-- Selection panel: saved selection, sets and copies -->
+    <!-- Selections: the menu over the patches of an app, the sets kept for it and the page to copy from -->
     <string name="selection_panel_title">Selections</string>
     <string name="selection_panel_copy_into">Copy into %s</string>
-    <string name="selection_sets_title">Sets</string>
     <string name="selection_set_name">Set name</string>
     <string name="selection_set_save">Save as set</string>
+    <string name="selection_set_save_description">Keeps the selected patches and their options under a name</string>
     <string name="selection_set_replace">Replace set</string>
     <string name="selection_set_saved">Saved as %s</string>
     <string name="selection_set_applied">Switched to %s</string>
@@ -1516,6 +1535,8 @@ Details: %2$s"</string>
     <string name="selection_set_delete_title">Delete set?</string>
     <string name="selection_set_delete_message">This permanently deletes the set %s</string>
     <string name="copy_selection_empty">No other saved selections to copy from</string>
+    <!-- Says why some saved selections are not in the list to copy from -->
+    <string name="copy_selection_description">Only selections that share patches with this source are listed</string>
     <string name="copy_selection_available_format">%1$s of %2$s available</string>
 
     <!-- Settings - System Tab - Custom file picker -->
@@ -1585,7 +1606,6 @@ Details: %2$s"</string>
     <string name="contributor_commits_search">Search their commits on GitHub</string>
     <!-- People who donate to Morphe -->
     <string name="supporters">Supporters</string>
-    <string name="supporters_description">Backers on Open Collective</string>
     <string name="supporters_become">Become a supporter</string>
     <!-- Row under a list of people, leading to the rest of them. %s is how many more there are -->
     <string name="people_more">And %s more</string>
@@ -1636,6 +1656,7 @@ Details: %2$s"</string>
     <string name="group">Group</string>
     <string name="reset">Reset</string>
     <string name="reset_all">Reset all</string>
+    <string name="undo">Undo</string>
     <string name="apply">Apply</string>
     <string name="warning">Warning</string>
     <string name="failed">Failed</string>
@@ -1694,6 +1715,8 @@ Details: %2$s"</string>
     <string name="accessibility_app_moved_announcement">%1$s moved to position %2$s of %3$s</string>
     <string name="accessibility_scroll_to_top">Scroll to top of list</string>
     <string name="rename">Rename</string>
+    <!-- Short label under the button that opens the rest of the actions on what is selected -->
+    <string name="more">More</string>
     <string name="more_options">More options</string>
     <string name="import_">Import</string>
     <string name="export">Export</string>
@@ -1785,8 +1808,6 @@ Details: %2$s"</string>
     <string name="no_network_toast">No internet connection available</string>
     <string name="download_waiting_for_network">Waiting for network</string>
 
-    <string name="update_available">An update is available</string>
-    <string name="ready_to_install_update">Ready to install update</string>
     <string name="update_completed">Update installed</string>
     <string name="install_update_manager_failed">Failed to install update</string>
     <!-- Shown above the keys of both. "%1$s" is where the backups are, such as "Settings > Backup", built from the names on those screens, "%2$s" the website, "morphe.software". -->
@@ -1799,6 +1820,7 @@ Details: %2$s"</string>
     <!-- Shown under the download percentage. "%1$s" is the megabytes so far, "%2$s" the total. -->
     <string name="manager_update_progress_size">%1$s / %2$s MB</string>
     <string name="manager_update_not_ready">This release is still being published. Try again in a few minutes</string>
+    <string name="manager_update_check_failed">Couldn\'t check for the update. Check your internet connection and try again</string>
     <string name="update_download_missing">The downloaded update is no longer available. Download it again</string>
     <string name="failed_to_check_updates">Failed to check for updates: %s</string>
     <string name="failed_to_download_update">Failed to download update: %s</string>

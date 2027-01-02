@@ -11,215 +11,94 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
 import app.morphe.manager.R
-import app.morphe.manager.data.room.apps.installed.InstallType
-import app.morphe.manager.data.room.apps.installed.InstalledApp
-import app.morphe.manager.data.room.apps.installed.reinstallsByMount
 import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.ui.model.InstallState
 import app.morphe.manager.util.batchActionSummary
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.isActive
 
 /**
- * A single install request queued on an [InstallQueue].
- *
- * @param appName the name shown while this request runs.
- * @param installedApp the tracked app a saved patched APK belongs to, which decides with the
- *        preferred installer whether it is mounted. Null for an APK that belongs to no record.
- * @param builtForMount whether [file] was patched for a root mount, which only works mounted
- *        over [originalPackageName] whatever the record or the preferred installer say.
- * @param onPersistApp forwarded to [InstallViewModel.install] or [InstallViewModel.installSavedMount];
- *        runs after a successful install to persist app metadata in the caller's repository, and
- *        returns whether it did.
- * @param onInstalled invoked with the installed package name after a successful install,
- *        before the next queue item starts.
- * @param onFailed invoked with the failure reason when an item is skipped or rejected, for
- *        callers that show per-item state instead of relying on the summary message alone.
- */
-data class InstallQueueRequest(
-    val file: File,
-    val appName: String,
-    val originalPackageName: String,
-    val installedApp: InstalledApp? = null,
-    val builtForMount: Boolean = false,
-    val onPersistApp: suspend (String, InstallType) -> Boolean,
-    val onInstalled: (installedPackageName: String) -> Unit = {},
-    val onFailed: (message: String?) -> Unit = {}
-)
-
-/**
- * Sequential installs through the [installer] it belongs to. Skips missing files and
- * installs the user backs out of, and reports a summary once the queue drains.
+ * Sequential installs through the [installer] it belongs to. Goes on past the apps that fail or that
+ * the user backs out of, and reports a summary once it is through.
  *
  * Kept by the view model rather than the screen, so a queue goes on to its end whatever the user
  * opens over it meanwhile.
  */
 class InstallQueue internal constructor(
     private val installer: InstallViewModel,
-    scope: CoroutineScope,
     private val app: Application,
     private val messages: UserMessages
 ) {
-    private var queue = emptyList<InstallQueueRequest>()
-    @PluralsRes private var completedPluralRes = R.plurals.batch_install_summary
-    private var onDrained: (installed: Int) -> Unit = {}
-
-    /** The request installing now, null while the queue is idle. */
-    var active by mutableStateOf<InstallQueueRequest?>(null)
+    /** The app installing now, null while the queue is idle. */
+    var active by mutableStateOf<InstallRun?>(null)
         private set
 
-    /** Size of the queue as it started, to say which item of how many is running. */
+    /** How many apps the queue goes through, to say which of how many is [active]. */
     var total by mutableIntStateOf(0)
         private set
 
-    /** Position of [active] in the queue, counted from one. */
+    /** Position of [active] among them, counted from one. */
     var position by mutableIntStateOf(0)
         private set
 
-    /** Whether [active] is mounted rather than installed. */
-    var activeMounts by mutableStateOf(false)
-        private set
-
-    // Whether the current item had the installer ask something or began installing, either of
-    // which the user can back out of. Ready on its own does not mean the user backed out, because
-    // install() only reaches Installing from a coroutine, leaving a just-started item in the same
-    // state as a dismissed one
-    private var awaitedUser = false
-    private var completed = 0
-    // Counted apart from the installs, so the summary does not call a mount one
-    private var mounted = 0
-    private var skipped = 0
-
     /**
-     * Whether the page is held back for the queue. It is for the whole of it, also while the next
-     * item starts and is not Installing yet, so it does not dip between apps. Only what the
-     * installer asks goes before it.
+     * Whether the page is held back for the queue. It is for the whole of it, so it does not dip between
+     * apps. Only what the installer asks goes before it.
      */
-    val isBusy: Boolean
-        get() = active != null &&
-                (installer.installState is InstallState.Installing || !installer.asksUser)
-
-    init {
-        scope.launch {
-            snapshotFlow { installer.installState to installer.asksUser }
-                .collect { onInstallerChanged() }
-        }
-    }
+    val isBusy: Boolean get() = active != null && !installer.asksUser
 
     /**
-     * Replaces the queue with [requests] and starts the first install.
+     * Installs the apps of [requests] one after another.
      *
      * @param completedPluralRes How the summary counts what the queue got through.
      * @param onDrained Called with the number of apps installed or mounted once the queue runs out.
      */
     fun start(
-        requests: List<InstallQueueRequest>,
+        requests: List<InstallRequest>,
         @PluralsRes completedPluralRes: Int,
         onDrained: (installed: Int) -> Unit = {}
     ) {
         if (requests.isEmpty()) return
-        queue = requests
-        total = requests.size
-        position = 0
-        this.completedPluralRes = completedPluralRes
-        this.onDrained = onDrained
-        active = null
-        awaitedUser = false
-        completed = 0
-        mounted = 0
-        skipped = 0
-        installer.resetInstallState()
-        startNext()
-    }
-
-    private fun startNext() {
-        val next = queue.firstOrNull()
-        if (next == null) {
+        installer.start(R.string.installing_ellipsis) {
+            // One installer for all of them, so it is asked about once
+            val pick = InstallerPick()
+            val done = installAll(requests.map { installer.runOf(it, pick) }).filterValues { it is InstallState.Installed }.keys
             active = null
-            awaitedUser = false
-            app.batchActionSummary(completedPluralRes, completed, skipped, mounted)
+            // Counted apart from the installs, so the summary does not call a mount one
+            val mounted = done.count { it.mounts }
+            app.batchActionSummary(completedPluralRes, done.size - mounted, requests.size - done.size, mounted)
                 ?.let { messages.show(it) }
-            onDrained(completed + mounted)
-            return
-        }
-
-        queue = queue.drop(1)
-        position++
-        val file = next.file.takeIf { it.exists() }
-        if (file == null) {
-            // The patched APK went away, which its card reports like any other failure
-            next.onFailed(null)
-            skipped++
-            startNext()
-            return
-        }
-
-        active = next
-        awaitedUser = false
-        val installedApp = next.installedApp
-        val mountPackageName = when {
-            next.builtForMount -> next.originalPackageName
-            installedApp != null && installedApp.reinstallsByMount(installer.mountsByDefault()) ->
-                installedApp.currentPackageName
-            else -> null
-        }
-        activeMounts = mountPackageName != null
-        if (mountPackageName != null) {
-            installer.installSavedMount(
-                outputFile = file,
-                packageName = mountPackageName,
-                onPersistApp = next.onPersistApp
-            )
-        } else {
-            installer.install(
-                outputFile = file,
-                originalPackageName = next.originalPackageName,
-                onPersistApp = next.onPersistApp
-            )
+            onDrained(done.size)
+            InstallState.Ready
         }
     }
 
-    private fun onInstallerChanged() {
-        val current = active ?: return
-
-        if (installer.asksUser || installer.installState is InstallState.Installing) {
-            awaitedUser = true
-        }
-
-        when (val state = installer.installState) {
-            is InstallState.Ready -> {
-                // What this item raised is gone without a result, so the user backed out of it
-                if (awaitedUser && !installer.asksUser) {
-                    skipped++
-                    current.onFailed(null)
-                    finishActive(reset = false)
-                }
+    /** How each of [runs] ended. A conflict is asked about once the rest is through, so it holds none of them up. */
+    private suspend fun installAll(runs: List<InstallRun>): Map<InstallRun, InstallState> {
+        val states = inTurn(runs) { run ->
+            if (run.request.file.exists()) {
+                installer.attempt(run)
+            } else {
+                // The saved APK went away meanwhile, which its card shows like any other failure
+                InstallState.Ready.also { run.request.onFailed(null) }
             }
-            is InstallState.Installed -> {
-                if (activeMounts) mounted++ else completed++
-                current.onInstalled(state.packageName)
-                finishActive()
-            }
-            is InstallState.Error -> fail(current, state.message)
-            is InstallState.Conflict -> fail(current, state.hint.text(app.resources))
-            else -> Unit
         }
+        val conflicts = states.filterValues { it is InstallState.Conflict }
+        return states + inTurn(conflicts.keys) { installer.settle(it, conflicts.getValue(it)) }
     }
 
-    private fun fail(request: InstallQueueRequest, reason: String) {
-        skipped++
-        request.onFailed(reason)
-        // Named, as the summary that follows only counts what was skipped
-        messages.show("${request.appName}: $reason")
-        finishActive()
-    }
-
-    private fun finishActive(reset: Boolean = true) {
-        active = null
-        if (reset) installer.resetInstallState()
-        startNext()
+    private suspend fun inTurn(
+        runs: Collection<InstallRun>,
+        step: suspend (InstallRun) -> InstallState
+    ): Map<InstallRun, InstallState> = buildMap {
+        total = runs.size
+        runs.forEachIndexed { index, run ->
+            // The screen is gone for good, and the apps after it are not installed behind the user's back
+            if (!installer.viewModelScope.isActive) return@buildMap
+            position = index + 1
+            active = run
+            put(run, step(run))
+        }
     }
 }

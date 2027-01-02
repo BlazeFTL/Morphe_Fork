@@ -11,7 +11,7 @@ before patching, and an expanded patching screen.
 > [!WARNING]
 > Misconfiguring patches can produce an app that crashes on launch or misbehaves in subtle
 > ways. If something breaks, the first thing to try is **Recommended patches** in
-> [the Selections panel](#the-selections-panel), which restores the same selection Simple mode
+> [the Selections menu](#the-selections-menu), which restores the same selection Simple mode
 > would use.
 
 ## 1. Enable Expert mode
@@ -109,10 +109,6 @@ are highlighted with a **New** badge.
 Sources that sort their patches into categories get a sectioned list rather than one long
 one. Sources that declare no categories are shown as a flat list.
 
-**Selected patches only** in the header narrows the list to the patches you have enabled, which
-is the quickest way to look over a selection before patching. Tap it again to bring the rest
-back.
-
 A **Clone** badge marks a patch that builds the app under a package name of its own. Selecting
 one means the result installs next to the original app instead of updating it, leaving you with
 both. The manager confirms this against the finished APK and asks before installing, so the badge
@@ -125,32 +121,42 @@ A source this app is kept from has no tab here. A button beside the tabs says ho
 missing, and tapping it brings them back for this run only, leaving the decision itself alone,
 see [Choosing sources per app](patch-sources.md#choosing-sources-per-app).
 
-### The Selections panel
+### The Selections menu
 
-**Selections** in the header opens a panel under the list, so you see right away what it
-changes. Two buttons at its top act on the source you are viewing:
+**Selections** in the header opens a menu of everything that reaches more than one patch. A
+check marks what is in effect right now, and the message after each change offers **Undo** for
+a few seconds.
 
-- **Enable all** - turns on every patch in the source, the universal ones only with a second
-  tap. Rarely a good idea, some patches conflict with each other.
-- **Disable all** - turns off every patch in the source.
+**Selected patches only** narrows the list to the patches you have enabled, which is the
+quickest way to look over a selection before patching. The button wears a dot while the list is
+narrowed. Choose it again, or go back, to bring the rest back.
 
-**Sets** holds whole selections to switch to:
+The entries after it act on the source you are viewing, which heads them when there is more
+than one:
 
 - **Recommended patches** - restores the default selection of the source, the same one Simple
   mode applies. Your safety net when a build turns out broken.
-- **Saved selection** - goes back to the selection you previously saved for this app. Greyed out
-  when there is none.
-- **Your own sets** - type a **Set name** and tap **Save as set** to keep the patches and options
-  you have now, then tap the set to come back to them. Its menu renames or deletes it.
+- **Enable all** - turns on every patch the source has for the app. Rarely a good idea, some
+  patches conflict with each other. Once they are all on, the entry becomes **Enable universal
+  patches**, which asks before it turns those on too.
+- **Disable all** - turns off every patch in the source.
+- **Copy another selection** - lists the selections you saved for other apps and sources, with
+  how many of their patches this source has. Tapping one switches the source to the patches both
+  have, with their options. Selections with no patch in common are left out.
 
-The last section, **Copy into** the source you are viewing, lists other saved selections and how
-many of its patches each one has. Tapping one copies the patches both have, with their options.
+The last entries switch every source at once:
 
-Morphe confirms each of these with a short message so you can see what changed.
+- **Saved selection** - goes back to the selection saved from your last run, which the page opens
+  with. An app you have not patched yet has none.
+- **Your sets** - each switches to the patches and options you kept under its name.
+- **Save as set** - keeps the patches and options you have now under a name. A name you already
+  use replaces that set. Sets are renamed and deleted in **Settings → Patch selections**, see
+  [Storage and saved data](storage-and-saved-data.md#patch-selections).
 
 When you are happy with the selection, tap **Patch** at the bottom. If you enabled patches
 from more than one source, Morphe warns you first, mixing sources can cause compatibility
-issues.
+issues. It also points out patches with a required option left empty, as patching stops at the
+first of them.
 
 ### Allow background patching
 

@@ -8,6 +8,7 @@ package app.morphe.manager.ui.screen
 import androidx.compose.animation.EnterExitState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,7 @@ import app.morphe.manager.ui.screen.settings.appearance.BackgroundsScreen
 import app.morphe.manager.ui.screen.settings.appearance.CardSwipesScreen
 import app.morphe.manager.ui.screen.settings.appearance.LauncherIconScreen
 import app.morphe.manager.ui.screen.settings.appearance.TranslationLanguageScreen
+import app.morphe.manager.ui.screen.settings.appearance.UiScaleScreen
 import app.morphe.manager.ui.screen.settings.system.AboutScreen
 import app.morphe.manager.ui.screen.settings.system.AppSigningKeyScreen
 import app.morphe.manager.ui.screen.settings.system.InstallerChoiceScreen
@@ -53,6 +55,7 @@ import app.morphe.manager.ui.screen.settings.system.SavedPatchesScreen
 import app.morphe.manager.ui.screen.settings.system.SettingsExportScreen
 import app.morphe.manager.ui.screen.settings.system.SettingsImportScreen
 import app.morphe.manager.ui.screen.settings.system.ShizukuStatusScreen
+import app.morphe.manager.ui.screen.shared.CopySelectionScreen
 import app.morphe.manager.ui.screen.shared.CreatorGuideScreen
 import app.morphe.manager.ui.screen.shared.FilePickerScreen
 import app.morphe.manager.ui.screen.shared.HeaderCreatorScreen
@@ -60,11 +63,14 @@ import app.morphe.manager.ui.screen.shared.IconCreatorScreen
 import app.morphe.manager.ui.screen.shared.LocalNavigator
 import app.morphe.manager.ui.screen.shared.LocalPageSettled
 import app.morphe.manager.ui.screen.shared.LocalWindowPane
+import app.morphe.manager.ui.screen.shared.MainPage
 import app.morphe.manager.ui.screen.shared.MoveToCategoryScreen
 import app.morphe.manager.ui.screen.shared.getAsState
 import app.morphe.manager.ui.screen.shared.keepsFocus
 import app.morphe.manager.ui.screen.shared.rememberLatest
+import app.morphe.manager.ui.screen.shared.rememberMainPagerState
 import app.morphe.manager.ui.screen.shared.sharedViewModel
+import app.morphe.manager.ui.screen.sources.AddSourceScreen
 import app.morphe.manager.ui.screen.sources.ChangelogScreen
 import app.morphe.manager.ui.screen.sources.LinkedSourceScreen
 import app.morphe.manager.ui.screen.sources.SigningKeyScreen
@@ -125,6 +131,8 @@ fun AppNavigation(
         if (!patching) background.completed = false
     }
 
+    val mainPager = rememberMainPagerState()
+
     // Kept here for a queue to share its view model with the screens its apps are set up on
     val stores = rememberViewModelStoreProvider()
 
@@ -145,6 +153,7 @@ fun AppNavigation(
                 entry<Screen.Home> {
                     HomeScreen(
                         homeViewModel = homeViewModel,
+                        pagerState = mainPager,
                         onOpen = navigator::openFromHome,
                         onStartTour = mainViewModel::startTour,
                         onboardingState = tour.takeIf { mainViewModel.tourRunning }
@@ -167,14 +176,13 @@ fun AppNavigation(
                         onOpen = navigator::open,
                         onBack = leave,
                         onChangePatches = {
+                            patcherViewModel.handBackInput()
                             leave()
                             homeViewModel.patchFlow.reopenPatchSelection(screen.input)
                         },
                         onStartTour = mainViewModel::startTour,
                         onDeclineTour = mainViewModel::declineTour,
-                        onOpenGames = openGames(),
-                        // Leaves the run nothing to go on with, so there is no way back to it
-                        onManagerOutdated = { outdated -> navigator.replace(outdated) { it == screen } }
+                        onOpenGames = openGames()
                     )
                 }
 
@@ -206,7 +214,7 @@ fun AppNavigation(
 
                 installedAppScreens(navigator, homeViewModel)
                 appListScreens(navigator, homeViewModel)
-                sourceScreens(navigator, homeViewModel)
+                sourceScreens(navigator, homeViewModel, mainPager)
                 settingsScreens(navigator, homeViewModel, onStartTour = mainViewModel::startTour)
 
                 pickerScreens(navigator)
@@ -222,7 +230,7 @@ fun AppNavigation(
             strategies = listOf(rememberHomePanesStrategy(navigator))
         )
 
-        RunQuestions(homeViewModel)
+        RunQuestions(homeViewModel.patchFlow)
         // An install from the page of an app goes on once that is left, and so does what it asks
         InstallerFlowDialogs(sharedViewModel())
     }
@@ -231,7 +239,7 @@ fun AppNavigation(
 /** Key of the queue's entry, which its view model is kept under. */
 private val Screen.BatchPatcher.contentKey: String get() = toString()
 
-/** The view model of [queue], the same one on its own screen and on those its apps are set up on. */
+/** The view model of [queue], shared by its own screen and the screens that set up its apps. */
 @Composable
 private fun batchPatcherViewModel(
     queue: Screen.BatchPatcher,
@@ -277,6 +285,7 @@ private fun EntryProviderScope<Screen>.runSteps(
         Step(step) { setup ->
             ApkDownloadScreen(
                 setup = setup,
+                opensHelper = step.opensHelper,
                 startHelper = { pickers.startHelper(setup, it) },
                 onOpenHelperSettings = { navigator.open(Screen.Settings(SettingsSubpage.APK_DOWNLOAD_HELPERS)) },
                 onBack = { navigator.close(step) }
@@ -299,15 +308,17 @@ private fun EntryProviderScope<Screen>.runSteps(
         InstalledAppsScreen(onSelect = flow::useInstalledApp, onBack = { navigator.close(step) })
     }
 
-    // Named by the kind of problem, as the whole of it is no key to save the page's state under
+    // Named by the kind of problem, as the whole of it cannot be a key to save the page's state under
     entry<Screen.RunProblem>(clazzContentKey = { "RunProblem:${it.problem::class.simpleName}" }) { step ->
         // Held as the page leaves, by when the run may have been given up
         val request = rememberLatest(flow.apkRequest)
         RunProblemScreen(
+            packageName = step.packageName,
+            appName = step.appName,
             problem = step.problem,
             onPickAnother = { pickers.pickFile(flow) },
             // A run for any app has no app to look an APK up for
-            onDownloadAnother = flow::openDownload.takeIf { request?.packageName != null },
+            onDownloadAnother = flow::downloadAnother.takeIf { request?.packageName != null },
             onProceed = { flow.proceedDespite(step.problem) },
             onBack = { navigator.close(step) }
         )
@@ -390,6 +401,7 @@ private fun EntryProviderScope<Screen>.runOutcomeScreens(navigator: Navigator) {
     entry<Screen.InstallerChoice> { screen ->
         InstallerChoiceScreen(
             packageName = screen.packageName,
+            installs = screen.installs,
             onInstall = { navigator.closeWith(screen, it) },
             onOpenShizukuStatus = { navigator.open(Screen.ShizukuStatus) },
             onBack = { navigator.close(screen) }
@@ -401,7 +413,7 @@ private fun EntryProviderScope<Screen>.runOutcomeScreens(navigator: Navigator) {
             uid = screen.uid,
             sourceName = screen.sourceName,
             patcherVersion = screen.patcherVersion,
-            onUpdate = { navigator.replace(Screen.ManagerChangelog(expectsUpdate = true)) { it == screen } },
+            onUpdate = { navigator.replace(Screen.ManagerChangelog.forUpdate()) { it == screen } },
             onBack = { navigator.close(screen) }
         )
     }
@@ -415,6 +427,14 @@ private fun EntryProviderScope<Screen>.pickerScreens(navigator: Navigator) {
             categories = screen.categories,
             nameDescription = screen.nameDescription,
             onMove = { navigator.closeWith(screen, it) },
+            onBack = { navigator.close(screen) }
+        )
+    }
+
+    entry<Screen.CopySelection> { screen ->
+        CopySelectionScreen(
+            target = screen.target,
+            onCopy = { navigator.closeWith(screen, it) },
             onBack = { navigator.close(screen) }
         )
     }
@@ -494,8 +514,29 @@ private fun EntryProviderScope<Screen>.appListScreens(navigator: Navigator, home
     }
 }
 
-/** What a source holds and what is new in it. */
-private fun EntryProviderScope<Screen>.sourceScreens(navigator: Navigator, homeViewModel: HomeViewModel) {
+/** The ways a source is added, what it holds and what is new in it. */
+private fun EntryProviderScope<Screen>.sourceScreens(
+    navigator: Navigator,
+    homeViewModel: HomeViewModel,
+    mainPager: PagerState
+) {
+    /** Leaves the [screen] a source was added on for the apps, among which those it brings come up. */
+    fun leaveForApps(screen: Screen) {
+        // Without the slide, as the main screen is under the one leaving or widens into its room
+        mainPager.requestScrollToPage(MainPage.APPS.ordinal)
+        navigator.close(screen)
+    }
+
+    entry<Screen.AddSource> { screen ->
+        AddSourceScreen(
+            onAdd = { links, files, options ->
+                homeViewModel.sources.addSources(links, files, options)
+                leaveForApps(screen)
+            },
+            onBack = { navigator.close(screen) }
+        )
+    }
+
     entry<Screen.SourcePatches> { screen ->
         SourcePatchesScreen(
             uid = screen.uid,
@@ -519,7 +560,7 @@ private fun EntryProviderScope<Screen>.sourceScreens(navigator: Navigator, homeV
             link = screen.link,
             onAdd = { options ->
                 homeViewModel.sources.addLinked(screen.link, options)
-                navigator.close(screen)
+                leaveForApps(screen)
             },
             onBack = { navigator.close(screen) }
         )
@@ -530,7 +571,7 @@ private fun EntryProviderScope<Screen>.sourceScreens(navigator: Navigator, homeV
             uri = screen.uri,
             onImport = { check, options ->
                 homeViewModel.sources.importFile(screen.uri, check, options)
-                navigator.close(screen)
+                leaveForApps(screen)
             },
             onBack = { navigator.close(screen) }
         )
@@ -581,6 +622,10 @@ private fun EntryProviderScope<Screen>.settingsScreens(
         CardSwipesScreen(onBack = { navigator.close(screen) })
     }
 
+    entry<Screen.UiScale> { screen ->
+        UiScaleScreen(onBack = { navigator.close(screen) })
+    }
+
     entry<Screen.LauncherIcon> { screen ->
         LauncherIconScreen(onBack = { navigator.close(screen) })
     }
@@ -597,11 +642,17 @@ private fun EntryProviderScope<Screen>.settingsScreens(
     }
 
     entry<Screen.SettingsExport> { screen ->
-        SettingsExportScreen(onBack = { navigator.close(screen) })
+        SettingsExportScreen(
+            onOpenSigningKey = { navigator.open(Screen.AppSigningKey) },
+            onBack = { navigator.close(screen) }
+        )
     }
 
     entry<Screen.SettingsImport> { screen ->
-        SettingsImportScreen(onBack = { navigator.close(screen) })
+        SettingsImportScreen(
+            onOpenSigningKey = { navigator.open(Screen.AppSigningKey) },
+            onBack = { navigator.close(screen) }
+        )
     }
 
     entry<Screen.AccessTokens> { screen ->

@@ -22,7 +22,6 @@ import androidx.lifecycle.viewModelScope
 import app.morphe.manager.R
 import app.morphe.manager.data.room.apps.installed.InstallType
 import app.morphe.manager.data.room.apps.installed.InstalledApp
-import app.morphe.manager.data.room.apps.installed.reinstallsByMount
 import app.morphe.manager.domain.apk.ApkFormFactorResolver
 import app.morphe.manager.domain.apk.InstalledPatchState
 import app.morphe.manager.domain.apk.LocalApkSources
@@ -44,8 +43,7 @@ import app.morphe.manager.domain.repository.OriginalApkRepository
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.selection.appliedPatches
 import app.morphe.manager.notification.UserMessages
-import app.morphe.manager.patcher.util.NativeLibs
-import app.morphe.manager.ui.model.InstallState
+import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.appliedBundles
 import app.morphe.manager.ui.model.displayedPackageInfo
 import app.morphe.manager.ui.model.trackedInstallPresentation
@@ -119,7 +117,6 @@ class InstalledAppInfoViewModel(
     /** The ABIs the installed APK ships native libraries for, empty until read or when it ships none. */
     var installedApkAbis: List<String> by mutableStateOf(emptyList())
         private set
-    private var installedApkAbisJob: Job? = null
     private var usableSavedApk: File? = null
 
     /** Build of the install where its sources declare more than one, see [ApkFormFactorResolver.installedBuild]. */
@@ -186,12 +183,6 @@ class InstalledAppInfoViewModel(
     val installSwitchesToMount: Boolean
         get() = mountsByDefault && installedApp?.installType != InstallType.MOUNT
 
-    private val earlierInstallState = installer.installState
-
-    /** What an install from this page ran into, until it is answered. */
-    val installConflict: InstallState.Conflict?
-        get() = (installer.installState as? InstallState.Conflict).takeIf { it !== earlierInstallState }
-
     // Counts the changes to the install that its record does not tell
     private val stateChanges = MutableStateFlow(0)
 
@@ -235,26 +226,9 @@ class InstalledAppInfoViewModel(
                 isLoading = false
             }
         }
-        observeInstaller()
-        // Also what the installer has no result for, such as an uninstall whose install is then given up on
+        // Whoever changes the install, as an uninstall whose install is then given up on leaves no result
         viewModelScope.launch {
-            pm.packageChanges.filter { it == packageName }.collect { refreshAppState() }
-        }
-    }
-
-    /** Follows what the installer does from here on, also while another screen is open over the page. */
-    private fun observeInstaller() {
-        viewModelScope.launch {
-            snapshotFlow { installer.installState }.drop(1).collect { state ->
-                when (state) {
-                    is InstallState.Installed -> refreshAppState()
-                    is InstallState.Error -> messages.show(state.message)
-                    else -> Unit
-                }
-            }
-        }
-        viewModelScope.launch {
-            snapshotFlow { installer.mountOperation }.drop(1).filter { it == null }.collect { refreshAppState() }
+            merge(pm.packageChanges, rootInstaller.mountChanges).filter { it == packageName }.collect { refreshAppState() }
         }
     }
 
@@ -265,16 +239,18 @@ class InstalledAppInfoViewModel(
     fun installSavedCopy() {
         val app = installedApp ?: return
         val savedApk = usableSavedApk ?: return
-        val record: suspend (String, InstallType) -> Boolean = { installedPackageName, installType ->
-            installedAppRepository.recordReinstall(app, installedPackageName, installType)
-            installedAppRepository.notifyAppStateChanged(installedPackageName)
-            true
-        }
-        if (app.reinstallsByMount(mountsByDefault)) {
-            installer.installSavedMount(savedApk, app.currentPackageName, record)
-        } else {
-            installer.install(savedApk, app.originalPackageName, record)
-        }
+        installer.install(
+            InstallRequest(
+                app = PatchedApp(app.currentPackageName, app.originalPackageName, appLabel.value),
+                file = savedApk,
+                record = app,
+                onPersistApp = { installedPackageName, installType ->
+                    installedAppRepository.recordReinstall(app, installedPackageName, installType)
+                    installedAppRepository.notifyAppStateChanged(installedPackageName)
+                    true
+                }
+            )
+        )
     }
 
     /**
@@ -397,6 +373,7 @@ class InstalledAppInfoViewModel(
         val installedInfo = snapshot.installedPackageInfo
         val installedApk = installedInfo?.applicationInfo?.sourceDir?.let(::File)
         installedApkSize = installedApk?.length()
+        installedApkAbis = snapshot.installedAbis
         usableSavedApk = snapshot.savedPatchedApk
         hasSavedCopy = usableSavedApk != null
         val trackedPatchState = snapshot.patchState
@@ -421,7 +398,6 @@ class InstalledAppInfoViewModel(
         showInstall(app, snapshot)
         val installedInfo = snapshot.installedPackageInfo
         val installedApk = installedInfo?.applicationInfo?.sourceDir?.let(::File)
-        readInstalledApkAbis(installedApk)
         readInstalledFormFactor(app, installedApk ?: usableSavedApk)
         deviceLabel = appInfo?.let { info ->
             withContext(Dispatchers.IO) { info.readableLabel(context.packageManager) }
@@ -437,15 +413,6 @@ class InstalledAppInfoViewModel(
             ?: (rootInstaller.isDeviceRooted() && rootInstaller.isAppMounted(app.currentPackageName))
 
         appLinksStatus = installedInfo?.let { appLinksManager.getStatus(app.currentPackageName) }
-    }
-
-    // Listing the native libraries walks the whole APK, which for the largest apps would hold the
-    // rest of the state back, so they are read on their own and the row comes in once they are
-    private fun readInstalledApkAbis(apk: File?) {
-        installedApkAbisJob?.cancel()
-        installedApkAbisJob = viewModelScope.launch {
-            installedApkAbis = apk?.let { withContext(Dispatchers.IO) { NativeLibs.abisOf(it) } }.orEmpty()
-        }
     }
 
     // Needs the sources, which details opened from a notification can be ahead of, so it is read on

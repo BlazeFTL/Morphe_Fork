@@ -20,7 +20,6 @@ import app.morphe.manager.data.room.apps.installed.SelectionPayload
 import app.morphe.manager.domain.apk.PM
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.selection.appliedPatches
-import app.morphe.manager.util.PatchSelection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
@@ -88,7 +87,6 @@ private enum class SavedApkDeletion {
 
 class InstalledAppRepository(
     db: AppDatabase,
-    private val patchBundleRepository: PatchBundleRepository,
     private val filesystem: Filesystem,
     private val pm: PM,
     private val prefs: PreferencesManager
@@ -114,6 +112,13 @@ class InstalledAppRepository(
     fun getAll() = dao.getAll().distinctUntilChanged()
 
     suspend fun get(packageName: String) = dao.get(packageName)
+
+    /**
+     * The app that what is saved under [configurationKey] patches: the one a clone is made of, as
+     * sources know the clone by no name of its own, else the key itself.
+     */
+    suspend fun patchedAppOf(configurationKey: String): String =
+        get(configurationKey)?.originalPackageName ?: configurationKey
 
     fun getAsFlow(packageName: String): Flow<InstalledApp?> =
         dao.getAsFlow(packageName).distinctUntilChanged()
@@ -155,7 +160,8 @@ class InstalledAppRepository(
      *
      * @param apk Taken as the copy itself when it already sits at the retained path.
      * @param isClone Whether the install is a copy the user asked for.
-     * @param patchSelection Recorded with the name and version each of its sources has now.
+     * @param moveApk Whether [apk] may become the copy itself. It stays where it is when the build
+     *   is not recorded.
      * @return the retained copy, or null when none is kept.
      */
     suspend fun recordPatchedBuild(
@@ -165,35 +171,46 @@ class InstalledAppRepository(
         isClone: Boolean,
         version: String,
         installType: InstallType,
-        patchSelection: PatchSelection
+        patchedWith: SelectionPayload,
+        moveApk: Boolean = false
     ): File? = withContext(Dispatchers.IO) {
         val savedOnly = installType == InstallType.SAVED
         if (savedOnly && tracksInstallOnDevice(currentPackageName)) return@withContext null
 
-        val copy = if (prefs.savePatchedApks.get()) retainCopy(apk, currentPackageName, version) else null
+        val copy = if (prefs.savePatchedApks.get()) {
+            retainCopy(apk, currentPackageName, version, moveApk)
+        } else {
+            null
+        }
         if (savedOnly && copy == null) return@withContext null
 
-        save(
-            currentPackageName = currentPackageName,
-            originalPackageName = originalPackageName,
-            isClone = isClone,
-            version = version,
-            installType = installType,
-            selection = patchBundleRepository.snapshotSelection(patchSelection),
-            patchedAt = System.currentTimeMillis()
-        )
+        try {
+            save(
+                currentPackageName = currentPackageName,
+                originalPackageName = originalPackageName,
+                isClone = isClone,
+                version = version,
+                installType = installType,
+                selection = patchedWith,
+                patchedAt = System.currentTimeMillis()
+            )
+        } catch (e: Exception) {
+            // Without a record nothing leads to the copy, so a moved APK goes back to its owner
+            if (moveApk && copy != null && !apk.exists()) moveIntoPlace(copy, apk)
+            throw e
+        }
         copy
     }
 
-    private fun retainCopy(apk: File, packageName: String, version: String): File? {
+    private fun retainCopy(apk: File, packageName: String, version: String, moveApk: Boolean): File? {
         val target = filesystem.getPatchedAppFile(packageName, version)
         if (apk == target) return target.takeIf { it.exists() }
 
         return runCatching {
             target.parentFile?.mkdirs()
-            // Staged, so a reader that refreshes while the copy runs never opens a half
+            // Put in place whole, so a reader that refreshes meanwhile never opens a half
             // written archive at the path the app already reports as the saved build
-            copyThroughStaging(apk, target)
+            retainApk(apk, target, moveApk)
             target
         }.onFailure {
             Log.w(TAG, "Failed to retain patched APK for $packageName", it)

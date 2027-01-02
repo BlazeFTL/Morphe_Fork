@@ -26,8 +26,7 @@ copy, every app you patched before becomes un-updatable in place.
 ## Exporting the keystore
 
 Open **Settings → Signing key**, in the **Backup** section. The page shows the key Morphe
-signs with: its alias, the date it was created, and its SHA-256 fingerprint. The badge beside
-the alias is tinted from that fingerprint, so two different keys look different at a glance.
+signs with: its alias, the date it was created, and its SHA-256 fingerprint, which a tap copies.
 Tap **Export** and Morphe writes a `Morphe.p12` file wherever you choose.
 
 <p align="center">
@@ -111,7 +110,8 @@ When **Sources** or **Patch selections** is ticked, Morphe asks how to apply the
 Unticked sections are left untouched in either mode.
 
 The keystore is not part of that file. It is exported on its own, as above, so a settings
-backup carries neither the signing key nor its credentials.
+backup carries neither the signing key nor its credentials. The **Signing key** row under the
+checkboxes opens its page.
 
 > [!NOTE]
 > Access tokens are only included if you turned on **Include in settings export** on the

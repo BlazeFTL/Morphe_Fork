@@ -12,6 +12,7 @@ import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.notification.OngoingContent
 import app.morphe.manager.service.ForegroundHost
 import app.morphe.manager.service.ForegroundWork
+import app.morphe.manager.ui.model.PatchedApp
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
@@ -48,6 +49,15 @@ class InstallerChoiceViewModelTest {
     }
 
     @Test
+    fun `the installation settings open with the installers read before`() = runBlocking {
+        // Robolectric names none, and the settings ask what ABI the app runs as
+        RuntimeEnvironment.getApplication().applicationInfo.nativeLibraryDir = "lib/arm64"
+        val installers = installerManager.preferredEntries.first()
+
+        assertEquals(installers, koin.get<SettingsViewModel>().installerEntries.value)
+    }
+
+    @Test
     fun `an install asks for an installer with the installers read`() {
         // Robolectric connects a service without its name, which the real host needs
         koin.declare(ForegroundWork(object : ForegroundHost {
@@ -57,10 +67,16 @@ class InstallerChoiceViewModelTest {
         runBlocking { koin.get<PreferencesManager>().afterPatching.update(AfterPatching.ASK_INSTALLER) }
         val install = koin.get<InstallViewModel>()
 
-        install.install(File("patched.apk"), "com.example.app", onPersistApp = { _, _ -> true })
-        runMain(10.seconds) { install.installerChoiceFor != null }
+        install.install(
+            InstallRequest(
+                app = PatchedApp("com.example.app", "com.example.app", "Example"),
+                file = File("patched.apk"),
+                onPersistApp = { _, _ -> true }
+            )
+        )
+        runMain(10.seconds) { install.installerChoice.subject != null }
 
-        assertEquals("com.example.app", install.installerChoiceFor)
+        assertEquals(InstallViewModel.InstallerSubject("com.example.app", installs = 1), install.installerChoice.subject)
         assertNotNull(installerManager.knownEntries)
     }
 }

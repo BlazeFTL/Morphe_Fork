@@ -23,15 +23,6 @@ import java.util.Locale
  * native code is not built for an architecture at all and stays [ApkArchitecture.UNIVERSAL].
  */
 object ApkArchitectureResolver {
-    /** Architecture of the APK [selectedApp] will be patched from. */
-    suspend fun resolve(selectedApp: SelectedApp, pm: PM): ApkArchitecture =
-        withContext(Dispatchers.IO) {
-            when (selectedApp) {
-                is SelectedApp.Local -> resolve(selectedApp.file)
-                is SelectedApp.Installed -> resolve(installedApks(selectedApp.packageName, pm))
-            }
-        }
-
     /** Architecture of a single APK or split archive. */
     suspend fun resolve(file: File): ApkArchitecture = resolve(listOf(file))
 
@@ -80,9 +71,4 @@ object ApkArchitectureResolver {
     }
 
     private val deviceAbis get() = Build.SUPPORTED_ABIS?.toList().orEmpty()
-
-    private fun installedApks(packageName: String, pm: PM): List<File> {
-        val info = pm.getPackageInfo(packageName)?.applicationInfo ?: return emptyList()
-        return (listOf(info.sourceDir) + info.splitSourceDirs?.toList().orEmpty()).map(::File)
-    }
 }

@@ -14,18 +14,17 @@ import app.morphe.manager.data.room.apps.original.OriginalApk
 import app.morphe.manager.domain.apk.ApkSignatureCache
 import app.morphe.manager.domain.apk.PM
 import app.morphe.manager.domain.apk.SavedApkInfo
+import app.morphe.manager.domain.apk.ShadowApkReader
+import app.morphe.manager.domain.apk.splitArchiveOf
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.util.AppCoroutineScope
-import com.reandroid.arsc.chunk.xml.AndroidManifestBlock
 import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.ByteArrayOutputStream
+import org.robolectric.shadows.ShadowBuild
 import java.io.File
 import java.nio.file.Files
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,15 +35,13 @@ import kotlin.test.assertTrue
 
 private const val PACKAGE = "com.example.app"
 
-// Robolectric parses no APK it did not install, while one for a newer Android is read from its manifest
-private const val UNRELEASED_SDK = 9999
-
 /**
  * A split archive is no APK the platform reads, so its version is only known from its base module.
- * Recording it under any other version offers the user a build that is not the one kept.
+ * Recording it under any other version offers the user a build that is not the one kept. One version
+ * also comes in a build for each architecture, none of which stands for another.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class)
+@Config(application = Application::class, shadows = [ShadowApkReader::class])
 class OriginalApkVersionTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val scope = AppCoroutineScope()
@@ -150,6 +147,28 @@ class OriginalApkVersionTest {
         assertEquals(SavedApkInfo(copy.absolutePath, "2.0", versionCode = null), repository.saved(PACKAGE))
     }
 
+    @Test
+    fun `a copy for another architecture gives way to the one picked`() = runBlocking {
+        // Whether the device runs both or only the one picked
+        listOf(arrayOf("arm64-v8a", "armeabi-v7a"), arrayOf("arm64-v8a")).forEach { deviceAbis ->
+            ShadowBuild.setSupportedAbis(deviceAbis)
+            val copy = recordAs("1.0", archive("1.0", abi = "armeabi-v7a"))
+            val picked = archive("1.0", abi = "arm64-v8a")
+
+            assertNotNull(save(picked, runVersion = "1.0"))
+
+            assertTrue(copy.readBytes().contentEquals(picked.readBytes()))
+        }
+    }
+
+    @Test
+    fun `a copy this device runs stays when one for another device is patched`() = runBlocking {
+        ShadowBuild.setSupportedAbis(arrayOf("arm64-v8a"))
+        recordAs("1.0", archive("1.0", abi = "arm64-v8a"))
+
+        assertNull(save(archive("1.0", abi = "armeabi-v7a"), runVersion = "1.0"))
+    }
+
     private suspend fun save(file: File, runVersion: String) = repository.saveIfNotKept(
         packageName = PACKAGE,
         sourceFile = file,
@@ -160,37 +179,11 @@ class OriginalApkVersionTest {
 
     /** Leaves [archive] behind as a save that took it for [version] did. */
     private suspend fun recordAs(version: String, archive: File): File {
-        val copy = archive.copyTo(fs.originalApksDir.resolve("${PACKAGE}_${version}_original.apk"))
+        val copy = archive.copyTo(fs.originalApksDir.resolve("${PACKAGE}_${version}_original.apk"), overwrite = true)
         db.originalApkDao().upsert(OriginalApk(PACKAGE, version, copy.absolutePath, fileSize = copy.length()))
         return copy
     }
 
-    private fun archive(version: String?): File = dir.resolve("$version.apkm").apply {
-        writeBytes(
-            zip(
-                "base.apk" to zip("AndroidManifest.xml" to manifest(version)),
-                "split_config.arm64_v8a.apk" to zip("lib/arm64-v8a/a.so" to byteArrayOf(1))
-            )
-        )
-    }
-
-    private fun manifest(version: String?): ByteArray = AndroidManifestBlock.empty().run {
-        packageName = PACKAGE
-        setVersionCode(1)
-        version?.let { versionName = it }
-        minSdkVersion = UNRELEASED_SDK
-        getOrCreateApplicationElement()
-        refreshFull()
-        bytes
-    }
-
-    private fun zip(vararg entries: Pair<String, ByteArray>): ByteArray = ByteArrayOutputStream().also { out ->
-        ZipOutputStream(out).use { zip ->
-            entries.forEach { [name, content] ->
-                zip.putNextEntry(ZipEntry(name))
-                zip.write(content)
-                zip.closeEntry()
-            }
-        }
-    }.toByteArray()
+    private fun archive(version: String?, abi: String = "arm64-v8a"): File =
+        dir.resolve("$version-$abi.apkm").apply { writeBytes(splitArchiveOf(PACKAGE, version, abi)) }
 }

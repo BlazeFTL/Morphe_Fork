@@ -18,9 +18,9 @@ import app.morphe.manager.R
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.ui.screen.settings.system.PrePatchInstallerDialog
 import app.morphe.manager.ui.screen.shared.*
-import app.morphe.manager.ui.viewmodel.HomeViewModel
 import app.morphe.manager.ui.viewmodel.LOW_DISK_SPACE_THRESHOLD_BYTES
-import app.morphe.manager.ui.viewmodel.PatchFlowQuestion
+import app.morphe.manager.ui.viewmodel.PatchFlow
+import app.morphe.manager.ui.viewmodel.RunGuard
 import app.morphe.manager.util.RequestInstallAppsContract
 import app.morphe.manager.util.formatGigabytes
 import app.morphe.manager.util.withVersionPrefix
@@ -32,59 +32,61 @@ import com.composables.icons.materialsymbols.rounded.*
  * Raised over all the screens, as a run may ask before it has opened any of its own.
  */
 @Composable
-fun RunQuestions(homeViewModel: HomeViewModel) {
-    val flow = homeViewModel.patchFlow
-    val context = LocalContext.current
+fun RunQuestions(flow: PatchFlow) {
+    RunGuardQuestion(flow.guard)
 
+    // Asked on a rooted device before patching, as the patch mode decides which patches apply
+    if (flow.asksInstallMode) {
+        PrePatchInstallerDialog(
+            packageName = flow.session?.packageName,
+            onSelectMount = { flow.chooseInstallMode(useMount = true) },
+            onSelectStandard = { flow.chooseInstallMode(useMount = false) },
+            onDismiss = flow::dismissInstallMode
+        )
+    }
+
+    if (flow.isProcessingApk) ProcessingApkOverlay()
+}
+
+/** What [guard] asks before a run is set up, over the screen it is started from. */
+@Composable
+fun RunGuardQuestion(guard: RunGuard) {
+    val context = LocalContext.current
     val installAppsPermissionLauncher = rememberLauncherForActivityResult(
         contract = RequestInstallAppsContract
-    ) { homeViewModel.showAndroid11Dialog = false }
+    ) { guard.goOn() }
 
-    // Android 11 Dialog
-    if (homeViewModel.showAndroid11Dialog) {
-        ConfirmDialog(
+    when (val question = guard.question) {
+        null -> Unit
+
+        RunGuard.Question.InstallPermission -> ConfirmDialog(
             title = stringResource(R.string.android_11_bug_dialog_title),
             message = stringResource(R.string.android_11_bug_dialog_description),
             primaryText = stringResource(R.string.continue_),
             onConfirm = { installAppsPermissionLauncher.launch(context.packageName) },
-            onDismiss = { homeViewModel.showAndroid11Dialog = false },
+            onDismiss = guard::stop,
             isPrimaryDestructive = false
         )
-    }
 
-    flow.question?.let { question ->
-        val packageName = flow.session?.packageName
-        when (question) {
-            is PatchFlowQuestion.LowDiskSpace -> LowDiskSpaceDialog(
-                packageName = packageName,
-                freeBytes = question.freeBytes,
-                thresholdBytes = LOW_DISK_SPACE_THRESHOLD_BYTES,
-                onDismiss = flow::dismissQuestion,
-                onPatchAnyway = flow::patchOnLowDiskSpace
-            )
+        is RunGuard.Question.LowDiskSpace -> LowDiskSpaceDialog(
+            packageName = guard.packageName,
+            freeBytes = question.freeBytes,
+            thresholdBytes = LOW_DISK_SPACE_THRESHOLD_BYTES,
+            onDismiss = guard::stop,
+            onPatchAnyway = guard::goOn
+        )
 
-            PatchFlowQuestion.OutdatedPatches -> {
-                val updates by homeViewModel.patchBundleRepository.pendingUpdates.collectAsStateWithLifecycle()
-                OutdatedPatchesDialog(
-                    packageName = packageName,
-                    updates = updates,
-                    onDismiss = flow::dismissQuestion,
-                    onRefreshAndPatch = flow::updateAndPatch,
-                    onPatchAnyway = flow::patchWithoutUpdate
-                )
-            }
-
-            // Asked on a rooted device before patching, as the patch mode decides which patches apply
-            PatchFlowQuestion.InstallMode -> PrePatchInstallerDialog(
-                packageName = packageName,
-                onSelectMount = { flow.chooseInstallMode(useMount = true) },
-                onSelectStandard = { flow.chooseInstallMode(useMount = false) },
-                onDismiss = flow::dismissQuestion
+        RunGuard.Question.OutdatedPatches -> {
+            val updates by guard.pendingUpdates.collectAsStateWithLifecycle()
+            OutdatedPatchesDialog(
+                packageName = guard.packageName,
+                updates = updates,
+                onDismiss = guard::stop,
+                onRefreshAndPatch = guard::updateFirst,
+                onPatchAnyway = guard::goOn
             )
         }
     }
-
-    if (flow.isProcessingApk) ProcessingApkOverlay()
 }
 
 /** Holds the app while an APK given to a run is read and checked in the background. */
@@ -96,7 +98,7 @@ fun ProcessingApkOverlay() = BusyOverlay(caption = stringResource(R.string.proce
  * [thresholdBytes].
  */
 @Composable
-fun LowDiskSpaceDialog(
+private fun LowDiskSpaceDialog(
     packageName: String?,
     freeBytes: Long,
     thresholdBytes: Long,
@@ -125,7 +127,7 @@ fun LowDiskSpaceDialog(
  * @param updates The version waiting for each source, see [PatchBundleRepository.pendingUpdates].
  */
 @Composable
-fun OutdatedPatchesDialog(
+private fun OutdatedPatchesDialog(
     packageName: String?,
     updates: Map<Int, String>,
     onDismiss: () -> Unit,

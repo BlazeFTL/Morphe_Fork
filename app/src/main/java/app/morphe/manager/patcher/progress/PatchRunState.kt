@@ -97,46 +97,6 @@ data class PatchRunState(
         if (next > steps.lastIndex) return this
         return copy(currentStepIndex = next).withStep(next) { it.copy(state = State.RUNNING) }
     }
-
-    /** Puts [splitStep] in after the patches are loaded, done already where the run is past that point. */
-    internal fun withSplitStep(splitStep: Step): PatchRunState {
-        if (steps.any { it.id == StepId.PREPARE_SPLIT_APK }) return this
-
-        val loadIndex = steps.indexOfFirst { it.id == StepId.LOAD_PATCHES }
-        val insertIndex = when {
-            loadIndex >= 0 -> loadIndex + 1
-            else -> steps.indexOfFirst { it.id == StepId.READ_APK }.takeIf { it >= 0 } ?: steps.size
-        }
-        val passed = insertIndex <= currentStepIndex
-        val step = splitStep.copy(state = if (passed) State.COMPLETED else State.WAITING)
-        return copy(
-            steps = steps.take(insertIndex) + step + steps.drop(insertIndex),
-            currentStepIndex = if (passed) currentStepIndex + 1 else currentStepIndex
-        )
-    }
-
-    internal fun withoutSplitStep(): PatchRunState {
-        val index = steps.indexOfFirst { it.id == StepId.PREPARE_SPLIT_APK }
-        if (index == -1) return this
-
-        val remaining = steps.filterIndexed { i, _ -> i != index }
-        return when {
-            currentStepIndex > index -> copy(steps = remaining, currentStepIndex = currentStepIndex - 1)
-            currentStepIndex < index -> copy(steps = remaining)
-            // The step that takes its place takes over from it
-            else -> copy(steps = remaining, currentStepIndex = index.coerceAtMost(remaining.lastIndex).coerceAtLeast(0)).run {
-                withStep(currentStepIndex) { if (it.state == State.WAITING) it.copy(state = State.RUNNING) else it }
-            }
-        }
-    }
-
-    internal fun withSplitMerged(): PatchRunState {
-        val index = steps.indexOfFirst { it.id == StepId.PREPARE_SPLIT_APK }
-        if (index == -1) return this
-
-        val merged = withStep(index) { it.copy(state = State.COMPLETED) }
-        return if (currentStepIndex == index) merged.withNextStep() else merged
-    }
 }
 
 /** Part of a step whose progress the patcher reports on its way. */

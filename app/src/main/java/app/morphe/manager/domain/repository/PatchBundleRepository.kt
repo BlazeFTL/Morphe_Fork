@@ -21,7 +21,6 @@ import app.morphe.manager.data.redux.Store
 import app.morphe.manager.data.platform.Filesystem
 import app.morphe.manager.data.room.AppDatabase
 import app.morphe.manager.data.room.AppDatabase.Companion.generateUid
-import app.morphe.manager.data.room.apps.installed.SelectionPayload
 import app.morphe.manager.data.room.bundles.PatchBundleEntity
 import app.morphe.manager.data.room.bundles.PatchBundleProperties
 import app.morphe.manager.data.room.bundles.Source
@@ -56,7 +55,6 @@ import java.util.concurrent.ConcurrentHashMap
 import app.morphe.manager.data.room.bundles.Source as SourceInfo
 import app.morphe.manager.domain.backup.BundleSnapshot
 import app.morphe.manager.domain.repository.BlocklistRepository.Companion.entryFor
-import app.morphe.manager.domain.selection.PatchSelectionUtils.inSourceOrder
 import app.morphe.manager.notification.UserMessages
 
 class PatchBundleRepository(
@@ -106,8 +104,12 @@ class PatchBundleRepository(
             (state as? BundleState.Ready)?.let { SourcesSnapshot(it, blockedIn(it, blocklist)) }
         }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    /** [snapshot] once the sources have been read, for a reader that acts on them once. */
-    suspend fun awaitSnapshot(): SourcesSnapshot = snapshot.filterNotNull().first()
+    /**
+     * [snapshot] once the sources have been read, for a reader that acts on them once. It is worked out
+     * in the background, so right after a change to the sources it is waited for.
+     */
+    suspend fun awaitSnapshot(): SourcesSnapshot =
+        snapshot.filterNotNull().first { it.ready === store.state.value }
 
     /** Path of the installed patches of each source, or of the enabled ones alone. */
     suspend fun awaitPatchFiles(enabledOnly: Boolean = false): Map<Int, String> = awaitSnapshot()
@@ -208,6 +210,17 @@ class PatchBundleRepository(
             .let { offered -> offered.filter { it.uid == chosenBundleUid }.ifEmpty { offered } }
 
     /**
+     * A source [packageName] waits for a newer version of this app to be patched from: one built for a
+     * newer patcher, when every other source with patches for the app was as well. [chosenBundleUid]
+     * answers for the app alone. Null while there is anything to patch it from, or nothing at all.
+     */
+    suspend fun sourceForNewerManager(packageName: String, chosenBundleUid: Int? = null): PatchBundleInfo.Scoped? {
+        val covering = resolvingBundleInfo(packageName, version = null, versionCode = null, { null }, chosenBundleUid)
+            .filter { it.patches.isNotEmpty() }
+        return covering.firstOrNull()?.takeIf { covering.all { it.missingPatcher != null } }
+    }
+
+    /**
      * The sources simple mode asks the user to choose between for [packageName], each with the
      * patches it would apply. Asked before the APK is known, so every version a source covers
      * counts.
@@ -277,22 +290,6 @@ class PatchBundleRepository(
 
     private val localImportMutex = Mutex()
 
-    fun snapshotSelection(selection: PatchSelection): SelectionPayload {
-        val sourcesByUid = sources.value.associateBy { it.uid }
-        return SelectionPayload(
-            bundles = selection.inSourceOrder(sourcesByUid.keys.toList()).map { [bundleUid, patches] ->
-                val source = sourcesByUid[bundleUid]
-                SelectionPayload.BundleSelection(
-                    bundleUid = bundleUid,
-                    patches = patches.toList(),
-                    options = emptyMap(),
-                    bundleName = source?.displayTitle,
-                    bundleVersion = source?.version
-                )
-            }
-        )
-    }
-
     /** @param await Returns only once the action is applied, see [Store.dispatchAndAwait]. */
     private suspend inline fun dispatchAction(
         name: String,
@@ -332,8 +329,9 @@ class PatchBundleRepository(
             val info = ready.info.toMutableMap()
             nameChanges.forEach { [uid, name] ->
                 updateDb(uid) { it.copy(name = name) }
-                sources[uid] = sources[uid]!!.copy(name = name)
-                info[uid] = info[uid]?.copy(name = name) ?: return@forEach
+                val renamed = sources.getValue(uid).copy(name = name)
+                sources[uid] = renamed
+                info[uid] = info[uid]?.copy(name = renamed.displayTitle) ?: return@forEach
             }
 
             ready.copy(sources = sources.toPersistentMap(), info = info.toPersistentMap())
@@ -395,8 +393,7 @@ class PatchBundleRepository(
                     uid = src.uid,
                     enabled = src.enabled,
                     patches = readPatches(src.uid, src.patchesJarFile, bundle),
-                    patcherVersion = bundle.manifest?.patcherVersion,
-                    requiresNewerPatcher = bundle.manifest?.requiresNewerPatcher() == true,
+                    missingPatcher = bundle.manifest?.takeIf { it.requiresNewerPatcher() }?.patcherVersion,
                 )
             } catch (error: Throwable) {
                 failures += src.uid to error
@@ -1300,16 +1297,18 @@ class PatchBundleRepository(
     }
 
     /** See [snapshot]. */
-    class SourcesSnapshot(ready: BundleState.Ready, val blocked: Map<Int, BlocklistRepository.BlockedEntry>) {
+    class SourcesSnapshot(val ready: BundleState.Ready, val blocked: Map<Int, BlocklistRepository.BlockedEntry>) {
         /** Every source, in the order the user arranged them. */
         val sources: List<PatchBundleSource> = ready.sources.values.toList()
 
         /** What every source holds, disabled and blocked ones included. */
         val info: PersistentMap<Int, PatchBundleInfo.Global> = ready.info
 
-        /** What the sources patching uses hold: enabled and off the blocklist. */
-        val enabledInfo: Map<Int, PatchBundleInfo.Global> =
-            info.filter { [uid, bundle] -> bundle.enabled && uid !in blocked }
+        /** What the sources patching uses hold: enabled and off the blocklist, in the order of [sources]. */
+        val enabledInfo: Map<Int, PatchBundleInfo.Global> = sources
+            .mapNotNull { info[it.uid] }
+            .filter { it.enabled && it.uid !in blocked }
+            .associateBy { it.uid }
 
         /** The sources patching uses, in the order the user arranged them. */
         val enabledSources: List<PatchBundleSource> = sources.filter { it.uid in enabledInfo }
@@ -1326,6 +1325,16 @@ class PatchBundleRepository(
          * about it stays the last description of an app whose own artifacts are gone.
          */
         val allAppMetadata = BundleAppMetadata.buildFrom(info)
+
+        /**
+         * The patches source [uid] has for [packageName] whatever version they are made for, by the
+         * name a selection stores them under. Those of every build of the app, unless [formFactor]
+         * names one.
+         */
+        fun patchesFor(packageName: String, uid: Int, formFactor: FormFactor? = null): Map<String, PatchInfo> =
+            info[uid]?.forPackage(packageName, version = null, apkFormFactor = formFactor)
+                ?.patches.orEmpty()
+                .associateBy { it.name }
     }
 
     sealed class BundleState {

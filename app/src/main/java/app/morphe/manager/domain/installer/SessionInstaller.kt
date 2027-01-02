@@ -27,6 +27,7 @@ import app.morphe.manager.util.APK_MIMETYPE
 import app.morphe.manager.util.PLAY_STORE_INSTALLER_PACKAGE
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
@@ -80,8 +81,9 @@ class SessionInstaller(private val app: Application) {
     private val pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
 
     /**
-     * Whether an install waits on the system dialog. Some systems close that dialog, or never
-     * show it, without reporting back, so the user can [reopenConfirmation] or [cancelConfirmation].
+     * Whether an install or an uninstall waits for the user outside Morphe. Some systems close their
+     * dialog, or never show it, without reporting back, and another installer may go on without a
+     * screen, so the user can [reopenConfirmation] or [cancelConfirmation].
      */
     val awaitingConfirmation: Flow<Boolean> = pendingConfirmation.map { it != null }
 
@@ -101,17 +103,11 @@ class SessionInstaller(private val app: Application) {
         requireApkPresent(apkFile)
         val silentUpdate = !silentUpdatesRefused
         Log.d(TAG, "installInternal: ${apkFile.name} (${apkFile.length()} bytes), silentUpdate=$silentUpdate")
-        return try {
-            val result = awaitSession(apkFile, silentUpdate)
-            if (result is InstallResult.Failure && isDexMetadataRejection(result.message)) {
-                awaitSession(apkFile, !silentUpdatesRefused)
-            } else {
-                result
-            }
-        } finally {
-            // However it ended, a confirmation nobody answered must not outlive the session
-            ManagerApplication.onReturnToForeground = null
-            PatchingNotifications.cancelInstallConfirmation(app)
+        val result = awaitSession(apkFile, silentUpdate)
+        return if (result is InstallResult.Failure && isDexMetadataRejection(result.message)) {
+            awaitSession(apkFile, !silentUpdatesRefused)
+        } else {
+            result
         }
     }
 
@@ -223,9 +219,11 @@ class SessionInstaller(private val app: Application) {
                                             // broadcast, so the receiver is kept alive intentionally.
                                             userActionShown = true
                                             try {
-                                                val confirmIntent = confirmationIntentOf(intent)
-                                                pendingConfirmation.value = PendingConfirmation(confirmIntent, ::abort)
-                                                showConfirmation(confirmIntent)
+                                                confirm(
+                                                    dialog = confirmationIntentOf(intent),
+                                                    cancel = { abort(InstallCancelledException()) },
+                                                    fail = { abort(SessionDeadException(it.message)) }
+                                                )
                                             } catch (e: Exception) {
                                                 // Left waiting, the install would spin on a dialog nobody sees
                                                 Log.e(TAG, "Session $sessionId confirmation could not be shown", e)
@@ -282,7 +280,7 @@ class SessionInstaller(private val app: Application) {
             } finally {
                 watchdog.cancel()
                 installer.unregisterSessionCallback(acceptance)
-                pendingConfirmation.value = null
+                endConfirmation()
             }
         }
     }
@@ -353,29 +351,45 @@ class SessionInstaller(private val app: Application) {
      * Installs through [install], the install screen of another app. Suspends until the package is
      * [installed], or until that app reports or shows that it will not be, see [awaitHandedOffInstall].
      *
+     * @param reading Whether that app still has the APK open.
      * @throws InstallCancelledException if the user dismissed the installer.
      */
     suspend fun installWithApp(
         install: Intent,
         packageName: String,
         installerLabel: String,
+        reading: () -> Boolean,
         installed: suspend () -> Boolean
     ): InstallResult = coroutineScope {
         val answer = MutableStateFlow<InstallScreenAnswer?>(null)
-        val screen = launch {
-            answer.value = showInstallScreen(install)
-            Log.d(TAG, "The screen of $installerLabel answered ${answer.value}")
+        var screen: Job? = null
+        fun showScreen() {
+            screen?.cancel()
+            answer.value = null
+            screen = launch {
+                answer.value = showInstallScreen(install)
+                Log.d(TAG, "The screen of $installerLabel answered ${answer.value}")
+            }
         }
+
+        val waiting = PendingConfirmation(
+            reopen = ::showScreen,
+            cancel = { answer.value = InstallScreenAnswer.Abandoned }
+        )
+        showScreen()
         try {
             awaitHandedOffInstall(
                 installerLabel = installerLabel,
                 answer = answer::value,
                 installed = installed,
-                installing = { isInstalling(packageName, install.component?.packageName) }
+                installing = { isInstalling(packageName, install.component?.packageName) },
+                reading = reading,
+                onWaiting = { isWaiting -> pendingConfirmation.value = if (isWaiting) waiting else null }
             )
         } finally {
             // The package can be there before the user closes the screen
-            screen.cancel()
+            screen?.cancel()
+            endConfirmation()
         }
     }
 
@@ -453,8 +467,6 @@ class SessionInstaller(private val app: Application) {
 
     /**
      * Silent uninstall via Shizuku/Sui. Suspends until uninstall completes.
-     *
-     * @throws UninstallCancelledException if uninstall was aborted or the coroutine was canceled.
      */
     suspend fun uninstallShizuku(packageName: String): UninstallResult {
         Log.d(TAG, "uninstallShizuku: $packageName")
@@ -466,10 +478,7 @@ class SessionInstaller(private val app: Application) {
                 UninstallResult.Failure(result.message)
             }
         } catch (e: ShizukuInstaller.InstallerOperationException) {
-            when (e.status) {
-                PackageInstaller.STATUS_FAILURE_ABORTED -> throw UninstallCancelledException()
-                else -> UninstallResult.Failure(e.message)
-            }
+            UninstallResult.Failure(e.message)
         } catch (_: TimeoutCancellationException) {
             UninstallResult.Failure("Timed out waiting for Shizuku uninstall result")
         }
@@ -481,10 +490,26 @@ class SessionInstaller(private val app: Application) {
      *
      * @throws UninstallCancelledException if the user dismissed the uninstall dialog.
      */
-    suspend fun uninstall(packageName: String) = suspendCancellableCoroutine { cont ->
+    suspend fun uninstall(packageName: String) {
+        try {
+            awaitUninstall(packageName)
+        } finally {
+            endConfirmation()
+        }
+    }
+
+    private suspend fun awaitUninstall(packageName: String) = suspendCancellableCoroutine { cont ->
         val installer = app.packageManager.packageInstaller
         val requestId = requestIds.incrementAndGet()
         val pi = statusPendingIntent(ACTION_UNINSTALL_STATUS, EXTRA_UNINSTALL_REQUEST_ID, requestId)
+        var registered: BroadcastReceiver? = null
+
+        // Also ends the wait without the status broadcast, which a closed dialog may never send
+        fun end(error: Throwable? = null) {
+            registered?.let { runCatching { app.unregisterReceiver(it) } }
+            if (!cont.isActive) return
+            if (error == null) cont.resume(Unit) else cont.resumeWithException(error)
+        }
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -494,32 +519,27 @@ class SessionInstaller(private val app: Application) {
                 Log.d(TAG, "Uninstall $packageName status=$status message=$message")
 
                 when (status) {
-                    PackageInstaller.STATUS_SUCCESS -> {
-                        runCatching { app.unregisterReceiver(this) }
-                        cont.resume(Unit)
-                    }
+                    PackageInstaller.STATUS_SUCCESS -> end()
 
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> try {
-                        showConfirmation(confirmationIntentOf(intent))
+                        confirm(
+                            dialog = confirmationIntentOf(intent),
+                            cancel = { end(UninstallCancelledException()) },
+                            fail = ::end
+                        )
                     } catch (e: Exception) {
-                        runCatching { app.unregisterReceiver(this) }
-                        cont.resumeWithException(e)
+                        end(e)
                     }
 
-                    PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                        runCatching { app.unregisterReceiver(this) }
-                        cont.resumeWithException(UninstallCancelledException())
-                    }
+                    PackageInstaller.STATUS_FAILURE_ABORTED -> end(UninstallCancelledException())
 
-                    else -> {
-                        runCatching { app.unregisterReceiver(this) }
-                        cont.resumeWithException(Exception(message ?: app.getString(R.string.installer_hint_generic)))
-                    }
+                    else -> end(Exception(message ?: app.getString(R.string.installer_hint_generic)))
                 }
             }
         }
 
         registerReceiverCompat(receiver, IntentFilter(ACTION_UNINSTALL_STATUS))
+        registered = receiver
 
         cont.invokeOnCancellation {
             runCatching { app.unregisterReceiver(receiver) }
@@ -637,20 +657,14 @@ class SessionInstaller(private val app: Application) {
         )
     }
 
-    /** Brings back the system dialog an install waits on, see [awaitingConfirmation]. */
+    /** Brings back what an install or uninstall waits on, see [awaitingConfirmation]. */
     fun reopenConfirmation() {
-        val pending = pendingConfirmation.value ?: return
-        try {
-            app.startActivity(pending.intent)
-        } catch (e: Exception) {
-            Log.e(TAG, "Confirmation could not be reopened", e)
-            pending.abort(SessionDeadException(e.message))
-        }
+        pendingConfirmation.value?.reopen()
     }
 
-    /** Gives up on the install waiting on the system dialog, as dismissing that dialog would. */
+    /** Gives up on what waits for the user, as dismissing it would. */
     fun cancelConfirmation() {
-        pendingConfirmation.value?.abort(InstallCancelledException())
+        pendingConfirmation.value?.cancel()
     }
 
     /** The system dialog carried by a [PackageInstaller.STATUS_PENDING_USER_ACTION] broadcast. */
@@ -662,16 +676,37 @@ class SessionInstaller(private val app: Application) {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    /** Shows [confirmIntent], the dialog a session or an uninstall waits on. */
-    private fun showConfirmation(confirmIntent: Intent) {
+    /**
+     * Shows [dialog], which a session or an uninstall waits on until [endConfirmation]. [fail] ends
+     * that wait where the dialog cannot be brought back.
+     */
+    private fun confirm(dialog: Intent, cancel: () -> Unit, fail: (Exception) -> Unit) {
+        pendingConfirmation.value = PendingConfirmation(
+            reopen = {
+                try {
+                    app.startActivity(dialog)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Confirmation could not be reopened", e)
+                    fail(e)
+                }
+            },
+            cancel = cancel
+        )
         // Android drops an activity started from the background, which is where an install that
         // began on its own usually ends up, so the dialog is handed over as a notification
         if (ManagerApplication.isInForeground) {
-            app.startActivity(confirmIntent)
+            app.startActivity(dialog)
         } else {
             Log.w(TAG, "Confirmation needed while in the background, offering it as a notification")
-            notifyPendingConfirmation(confirmIntent)
+            notifyPendingConfirmation(dialog)
         }
+    }
+
+    /** Takes back what [confirm] left, as a dialog nobody answered must not outlive what it asked about. */
+    private fun endConfirmation() {
+        pendingConfirmation.value = null
+        ManagerApplication.onReturnToForeground = null
+        PatchingNotifications.cancelInstallConfirmation(app)
     }
 
     /** Posts [confirmIntent] so a tap opens the install dialog the session is waiting on. */
@@ -735,8 +770,11 @@ internal fun allowsSilentUpdate(
         ?: (installerPackageName == selfPackageName)
 }
 
-/** The dialog an install waits on, and how to end that wait when the dialog cannot be shown. */
-private class PendingConfirmation(val intent: Intent, val abort: (Throwable) -> Unit)
+/**
+ * What an install or uninstall waits on outside Morphe. [reopen] brings it back, and [cancel] ends the
+ * wait as dismissing it would.
+ */
+private class PendingConfirmation(val reopen: () -> Unit, val cancel: () -> Unit)
 
 sealed class InstallResult {
     data object Success : InstallResult()

@@ -26,16 +26,34 @@ private class LatestValue<T : Any> {
     var value: T? = null
 }
 
+private class LastVisibleValue<T>(var value: T)
+
+/**
+ * Returns [value] while [visible] is true, and the last value seen before that afterward.
+ *
+ * Action handlers clear the selection in the same pass that hides the bar, so a row rendered
+ * from live state loses buttons and zeroes its counter while it is still sliding out.
+ *
+ * This holds only while both writes land in one snapshot. A handler that hides the bar and
+ * clears its state in separate frames has nothing left to freeze by the time [visible] flips.
+ */
+@Composable
+fun <T> rememberWhileVisible(visible: Boolean, value: T): T {
+    val holder = remember { LastVisibleValue(value) }
+    if (visible) holder.value = value
+    return holder.value
+}
+
 /**
  * Placement and fade animation for a lazy list row, so a list that filters, folds or reorders
  * settles instead of jumping. Kept next to the transitions below so a list stays in step with what
- * comes and goes around it.
+ * comes and goes around it. Rows that come as the list opens are there at once, see [LocalRowsFadeIn].
  */
 @Composable
 fun Modifier.animatedListItem(itemScope: LazyItemScope): Modifier = with(itemScope) {
     val resizing = LocalListRowResizing.current?.isActive == true
     this@animatedListItem.animateItem(
-        fadeInSpec = tween(Defaults.ANIMATION_DURATION),
+        fadeInSpec = if (LocalRowsFadeIn.current) tween(Defaults.ANIMATION_DURATION) else null,
         fadeOutSpec = tween(Defaults.ANIMATION_DURATION_SHORT),
         placementSpec = if (resizing) null else Animations.listSpring()
     )
@@ -55,6 +73,12 @@ class ListRowResizing {
 
 /** The [ListRowResizing] of the lazy list a row is in, null outside one. */
 val LocalListRowResizing = staticCompositionLocalOf<ListRowResizing?> { null }
+
+/**
+ * Whether rows fade into the lazy list they are in. Not in a list only just opened, whose rows would
+ * go on coming in after its page has come to rest, see [rememberLoadedTransition].
+ */
+val LocalRowsFadeIn = compositionLocalOf { true }
 
 /** Marks the row this is in as resizing while [resizing] holds, see [ListRowResizing]. */
 @Composable
@@ -203,6 +227,11 @@ object Animations {
         fadeIn(tween(duration)) togetherWith fadeOut(tween(duration))
     }
 
+    // Content swapped at once and in the size it has, for a change that is not to be seen
+    val swapAtOnce: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
+        EnterTransition.None togetherWith ExitTransition.None using null
+    }
+
     // Fade through for content swapped for something unrelated in the same place: the old content
     // is gone before the new one fades in, so the two never show through each other
     val fadeThrough: AnimatedContentTransitionScope<*>.() -> ContentTransform = {
@@ -224,19 +253,22 @@ object Animations {
  * and giving up their places as they start to, so the surrounding rows reshape at once.
  *
  * Between blocks spaced apart it goes in a [FoldingColumn], which folds the gap along with it.
+ *
+ * @param eased Whether to fold at all, or to come and go at once, see [LoadedVisibility].
  */
 @Composable
 fun FoldingVisibility(
     visible: Boolean,
     modifier: Modifier = Modifier,
+    eased: Boolean = true,
     content: @Composable AnimatedVisibilityScope.() -> Unit
 ) {
     if (LocalSegmentRegistry.current == null) {
         AnimatedVisibility(
             visible = visible,
             modifier = modifier,
-            enter = Animations.expandFadeEnter,
-            exit = Animations.shrinkFadeExit,
+            enter = if (eased) Animations.expandFadeEnter else EnterTransition.None,
+            exit = if (eased) Animations.shrinkFadeExit else ExitTransition.None,
             content = content
         )
         return
@@ -245,8 +277,8 @@ fun FoldingVisibility(
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = expandVertically(spec),
-        exit = shrinkVertically(spec)
+        enter = if (eased) expandVertically(spec) else EnterTransition.None,
+        exit = if (eased) shrinkVertically(spec) else ExitTransition.None
     ) {
         val leaving = LocalRowLeaving.current || transition.targetState == EnterExitState.PostExit
         CompositionLocalProvider(LocalRowLeaving provides leaving) { content() }
@@ -258,20 +290,30 @@ fun FoldingVisibility(
  * value it had, rather than going blank first.
  */
 @Composable
-fun <T : Any> FoldingContent(value: T?, modifier: Modifier = Modifier, content: @Composable (T) -> Unit) {
+fun <T : Any> FoldingContent(
+    value: T?,
+    modifier: Modifier = Modifier,
+    eased: Boolean = true,
+    content: @Composable (T) -> Unit
+) {
     val shown = rememberLatest(value)
-    FoldingVisibility(visible = value != null, modifier = modifier) {
+    FoldingVisibility(visible = value != null, modifier = modifier, eased = eased) {
         shown?.let { content(it) }
     }
 }
 
 /** A [FoldingContent] that fades from one value to the next. */
 @Composable
-fun <T : Any> FoldingCrossfade(value: T?, modifier: Modifier = Modifier, content: @Composable (T) -> Unit) {
-    FoldingContent(value = value, modifier = modifier) { shown ->
+fun <T : Any> FoldingCrossfade(
+    value: T?,
+    modifier: Modifier = Modifier,
+    eased: Boolean = true,
+    content: @Composable (T) -> Unit
+) {
+    FoldingContent(value = value, modifier = modifier, eased = eased) { shown ->
         AnimatedContent(
             targetState = shown,
-            transitionSpec = Animations.fadeCrossfade(),
+            transitionSpec = if (eased) Animations.fadeCrossfade() else Animations.swapAtOnce,
             label = "folding_crossfade"
         ) { content(it) }
     }

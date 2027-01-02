@@ -35,10 +35,6 @@ enum class State {
     WAITING, RUNNING, FAILED, COMPLETED
 }
 
-interface StepProgressProvider {
-    val downloadProgress: Pair<Long, Long?>?
-}
-
 @Parcelize
 data class Step(
     val id: StepId,

@@ -24,8 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.LineBreak
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -113,7 +111,7 @@ private class ListPadding(
  * @param alwaysShowBand Keeps the band down at rest too, for a page about one app or source rather
  *   than a list to browse.
  * @param footer The page's actions, of which those in a [FoldsOnScroll] make way for the list.
- * @param bottomBar Takes the place of the [footer] while there is one, such as a [DockedPanel] while
+ * @param bottomBar Takes the place of the [footer] while there is one, such as a [SelectionBar] while
  *   a selection is being made. It clears the navigation bar itself.
  * @param hideFooterWhileTyping Folds the [footer] away while the keyboard is up, for a list whose
  *   search wants every row of room. A page whose actions work on what is typed leaves it off.
@@ -183,7 +181,7 @@ fun PageScaffold(
                             // last one kept on screen until it has gone
                             val typing = hideFooterWhileTyping && WindowInsets.isImeVisible
                             val shownFooter = rememberLatest(footer)
-                            FoldingVisibility(visible = footer != null && bottomBar == null && !typing) {
+                            LoadedVisibility(visible = footer != null && bottomBar == null && !typing) {
                                 CompositionLocalProvider(LocalFooterCollapse provides footerCollapse) {
                                     shownFooter?.let { PageFooter(bottomInsets, split, gutter, it) }
                                 }
@@ -195,7 +193,7 @@ fun PageScaffold(
                                 exit = Animations.springSlideDownExit,
                                 modifier = Modifier.footerColumn(split)
                             ) {
-                                // Held to the bottom edge, so a panel coming in as a taller one leaves rises
+                                // Held to the bottom edge, so a bar coming in as a taller one leaves rises
                                 // from there rather than from the top of the room the other still takes
                                 Box(contentAlignment = Alignment.BottomCenter) { shownBar?.invoke() }
                             }
@@ -257,9 +255,9 @@ fun PageScaffold(
  *
  * @param accentColor Color of the app or source the page is about, see [PageScaffold].
  * @param alwaysShowBand Keeps the header's band down at rest too, see [PageScaffold].
- * @param contentAlignment Where [content] shorter than the page stands. Fields, rows and text start
- *   from the top, where they stay put as one of them grows. A single thing to look at or to pick
- *   stands in the middle.
+ * @param centered Stands the [content] in the middle, for a page with only a message that there is
+ *   nothing to show. What there is to read, set or pick starts from the top, where it stays put as
+ *   a part of it grows.
  * @param loading Holds the [content] back until what it shows is read, see [PageBody].
  * @param footer The page's actions, see [PageScaffold].
  * @param hideFooterWhileTyping Folds the [footer] away while the keyboard is up, see [PageScaffold].
@@ -275,7 +273,7 @@ fun SubpageScaffold(
     actions: (@Composable RowScope.() -> Unit)? = null,
     accentColor: Color? = null,
     alwaysShowBand: Boolean = false,
-    contentAlignment: Alignment.Vertical = Alignment.Top,
+    centered: Boolean = false,
     loading: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
     hideFooterWhileTyping: Boolean = false,
@@ -299,21 +297,31 @@ fun SubpageScaffold(
         hideFooterWhileTyping = hideFooterWhileTyping
     ) {
         PageBody(loading) {
-            PageScrollColumn(verticalArrangement = Arrangement.spacedBy(spacing, contentAlignment), content = content)
+            PageScrollColumn(
+                verticalArrangement = Arrangement.spacedBy(
+                    space = spacing,
+                    alignment = if (centered) Alignment.CenterVertically else Alignment.Top
+                ),
+                content = content
+            )
         }
     }
 }
 
-/** What a page is for, read above its content and gone with it as it scrolls. */
+/**
+ * What the content cannot be followed without, read above it and gone with it as it scrolls. A
+ * remark on what the page shows goes below that instead, as a [Footnote].
+ */
 @Composable
 fun PageDescription(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        // Breaks into lines of even length, which a centered text of a few lines reads best in
-        style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = modifier.fillMaxWidth()
+        // Starts where the text of the rows below does
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = Defaults.SpaceLarge)
     )
 }
 

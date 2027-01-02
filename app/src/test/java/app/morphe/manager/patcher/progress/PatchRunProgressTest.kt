@@ -41,7 +41,6 @@ class PatchRunProgressTest {
     )
 
     private val PatchRunProgress.now get() = state.value
-    private val PatchRunState.stepStates get() = steps.map { it.id to it.state }
 
     private fun PatchRunProgress.completeSteps(count: Int) =
         repeat(count) { onProgress(null, State.COMPLETED, null) }
@@ -97,38 +96,12 @@ class PatchRunProgressTest {
     }
 
     @Test
-    fun `the split step comes in ahead of the current one as done already`() {
-        val run = run()
-        run.completeSteps(1)
-        run.updateSplitRequirement(file = null, needsSplitOverride = true)
-
-        assertEquals(StepId.PREPARE_SPLIT_APK to State.COMPLETED, run.now.stepStates[1])
-        assertEquals(StepId.READ_APK, run.now.runningStep?.id)
-
-        // The worker goes on with the step it was at
-        run.completeSteps(1)
-        assertEquals(StepId.EXECUTE_PATCHES, run.now.runningStep?.id)
-    }
-
-    @Test
-    fun `a merged split moves on to the next step`() {
+    fun `a split archive is merged before it is read`() {
         val run = run(split = true)
         run.completeSteps(1)
         assertEquals(StepId.PREPARE_SPLIT_APK, run.now.runningStep?.id)
 
-        run.updateSplitRequirement(file = null, merged = true)
-
-        assertEquals(State.COMPLETED, run.now.steps[1].state)
-        assertEquals(StepId.READ_APK, run.now.runningStep?.id)
-    }
-
-    @Test
-    fun `dropping the split step while it runs hands over to the one after it`() {
-        val run = run(split = true)
         run.completeSteps(1)
-        run.updateSplitRequirement(file = null, needsSplitOverride = false)
-
-        assertTrue(run.now.steps.none { it.id == StepId.PREPARE_SPLIT_APK })
         assertEquals(StepId.READ_APK, run.now.runningStep?.id)
     }
 

@@ -21,7 +21,6 @@ import app.morphe.manager.patcher.runtime.ResourceMonitor.LOG_USAGE_PREFIX_CURRE
 import app.morphe.manager.util.PATCHER_LOG_TAG
 import app.morphe.manager.util.isSlowPatchingDevice
 import app.morphe.patcher.PatcherTask
-import app.morphe.patcher.apk.SplitArchive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -33,7 +32,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
-import java.io.File
 import kotlin.math.max
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -80,6 +78,7 @@ interface PatchProgressSource {
  * Both the single-app flow and the batch queue drive one of these, which is what lets them
  * share the same patching screens: the screens only ever read from [PatchProgressSource].
  *
+ * @param splitStepActive Whether the input is a split archive, which a run merges first.
  * @param restoredSteps Steps handed back after process death, null for a fresh run.
  */
 class PatchRunProgress(
@@ -232,28 +231,6 @@ class PatchRunProgress(
     }
 
     /**
-     * Adds or removes the split preparation step as the worker learns what the input
-     * actually is. [merged] marks the step as done once the archive has been merged.
-     */
-    fun updateSplitRequirement(
-        file: File?,
-        needsSplitOverride: Boolean? = null,
-        merged: Boolean = false
-    ) {
-        val needsSplit = needsSplitOverride
-            ?: merged
-            || file?.let(SplitArchive::isSplitArchive) == true
-
-        state.update { run ->
-            when {
-                !needsSplit -> run.withoutSplitStep()
-                merged -> run.withSplitStep(buildSplitStep(appContext)).withSplitMerged()
-                else -> run.withSplitStep(buildSplitStep(appContext))
-            }
-        }
-    }
-
-    /**
      * Starts watching for a stalled step. The warning clears whenever real progress moves
      * again, so a slow but advancing run never triggers it.
      */
@@ -366,7 +343,7 @@ class PatchRunProgress(
 
 /**
  * Builds the step pipeline of a patcher run. The percentages are the share of time each step takes
- * in a typical run, relative to each other, so a split step that comes or goes keeps them adding up.
+ * in a typical run, relative to each other, so they add up with the split step or without it.
  */
 fun generatePatchSteps(context: Context, splitStepActive: Boolean): List<Step> = listOfNotNull(
     Step(
@@ -376,7 +353,12 @@ fun generatePatchSteps(context: Context, splitStepActive: Boolean): List<Step> =
         state = State.RUNNING,
         progressPercentage = 0.04
     ),
-    buildSplitStep(context).takeIf { splitStepActive },
+    Step(
+        id = StepId.PREPARE_SPLIT_APK,
+        name = context.getString(R.string.patcher_step_prepare_split_apk),
+        category = StepCategory.PREPARING,
+        progressPercentage = 0.1
+    ).takeIf { splitStepActive },
     Step(
         id = StepId.READ_APK,
         name = context.getString(R.string.patcher_step_unpack),
@@ -401,11 +383,4 @@ fun generatePatchSteps(context: Context, splitStepActive: Boolean): List<Step> =
         category = StepCategory.SAVING,
         progressPercentage = 0.01
     )
-)
-
-private fun buildSplitStep(context: Context) = Step(
-    id = StepId.PREPARE_SPLIT_APK,
-    name = context.getString(R.string.patcher_step_prepare_split_apk),
-    category = StepCategory.PREPARING,
-    progressPercentage = 0.1
 )

@@ -16,11 +16,17 @@ import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import app.morphe.manager.util.APK_MIMETYPE
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Lightweight content provider used to expose APK files to external installers.
@@ -82,7 +88,14 @@ class InstallerFileProvider : ContentProvider() {
         if (!file.exists()) {
             throw FileNotFoundException("File ${file.name} does not exist.")
         }
-        return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        readers.merge(file.name, 1, Int::plus)
+        return try {
+            // The close is told across processes, and so is the end of a reader that dies with it open
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY, closeHandler) { release(file.name) }
+        } catch (e: IOException) {
+            release(file.name)
+            throw e
+        }
     }
 
     private fun contextOrThrow(): Context = context
@@ -90,6 +103,20 @@ class InstallerFileProvider : ContentProvider() {
 
     companion object {
         const val SHARE_DIR = "installer_share"
+
+        // How many descriptors each shared file is open through, by its name
+        private val readers = ConcurrentHashMap<String, Int>()
+        private val closeHandler by lazy { Handler(Looper.getMainLooper()) }
+
+        private fun release(fileName: String) {
+            readers.computeIfPresent(fileName) { _, count -> (count - 1).takeIf { it > 0 } }
+        }
+
+        /**
+         * Whether another app still has the file behind [uri] open, as an installer does that goes on in
+         * the background until the user answers it.
+         */
+        fun isBeingRead(uri: Uri): Boolean = uri.lastPathSegment?.let(readers::containsKey) == true
 
         fun authority(context: Context): String = "${context.packageName}.installerfileprovider"
 
@@ -109,13 +136,20 @@ class InstallerFileProvider : ContentProvider() {
             val dest = File(shareDir, name)
             // Always copy if size or mtime differs. We stamp dest with the source's mtime
             // after each copy, so dest.lastModified() == file.lastModified() on the next
-            // call only if the source hasn't changed — skipping the copy is then safe.
+            // call only if the source hasn't changed, and skipping the copy is then safe.
             // Using < instead of != would silently serve a stale cached APK when the patcher
             // rebuilds the same-named output file without changing its size, causing
             // INSTALL_FAILED_UPDATE_INCOMPATIBLE on update installs
             if (!dest.exists() || dest.length() != file.length() || dest.lastModified() != file.lastModified()) {
-                file.copyTo(dest, overwrite = true)
-                dest.setLastModified(file.lastModified())
+                // Swapped in whole, as an installer may still read the copy made for an earlier install
+                val copy = File.createTempFile("copy", null, shareDir)
+                try {
+                    file.copyTo(copy, overwrite = true)
+                    copy.setLastModified(file.lastModified())
+                    Files.move(copy.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    copy.delete()
+                }
             }
             return buildUri(context, dest.name)
         }

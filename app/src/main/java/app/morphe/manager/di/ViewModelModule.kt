@@ -35,7 +35,7 @@ val viewModelModule = module {
             apps = apps,
             sources = get { parametersOf(scope, navigator, apps) },
             sourceList = get { parametersOf(scope) },
-            patchFlow = get { parametersOf(scope, navigator, versionCatalog.loadedVersions) },
+            patchFlow = get { parametersOf(scope, navigator) },
             app = androidApplication(),
             messages = get(),
             patchBundleRepository = get(),
@@ -67,6 +67,7 @@ val viewModelModule = module {
     viewModelOf(::StorageManagementViewModel)
     viewModelOf(::SourceAppsViewModel)
     viewModelOf(::SourcePatchesViewModel)
+    viewModelOf(::AddSourceViewModel)
     viewModelOf(::LinkedSourceViewModel)
     viewModelOf(::SourceFileViewModel)
     viewModelOf(::AppPatchSourcesViewModel)
@@ -77,12 +78,12 @@ val viewModelModule = module {
     viewModelOf(::HeaderCreatorViewModel)
     viewModelOf(::PatchedApksViewModel)
     viewModelOf(::OriginalApksViewModel)
-    // One of its own for each screen that edits a selection, as it holds that screen's panel
-    factoryOf(::SelectionPanelController)
+    viewModelOf(::CopySelectionViewModel)
     // Owned by the home view model, see its definition for what each is handed
     factoryOf(::HomeApps)
     factoryOf(::HomeSources)
     factoryOf(::HomeSourceList)
     factoryOf(::PatchFlow)
-    factoryOf(::PatchFlowApks)
+    // One for each of those who set runs up, as what it asks stands over their screen
+    factoryOf(::RunGuard)
 }

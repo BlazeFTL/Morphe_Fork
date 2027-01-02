@@ -6,6 +6,7 @@
 package app.morphe.manager.domain.batch
 
 import app.morphe.manager.domain.bundles.BundledAppTarget
+import app.morphe.manager.domain.selection.RunSource
 import app.morphe.patcher.patch.AppTarget
 import app.morphe.patcher.patch.SupportedAbi
 import java.io.File
@@ -71,6 +72,31 @@ class BatchApkAutoDownloadTest {
             AutoDownload.SKIP,
             item(BatchItemState.NEEDS_APK, selectionEdited = true).autoDownload(target("20.0"), canVerifySignature = true)
         )
+    }
+
+    @Test
+    fun `an APK for a newer Android is replaced only by an older version`() {
+        fun download(version: String, patchedVersion: String? = null, useMount: Boolean = false) =
+            item(BatchItemState.NEWER_ANDROID, source = saved(version), useMount = useMount)
+                .autoDownload(target("20.0"), canVerifySignature = true, patchedVersion = patchedVersion)
+
+        assertEquals(AutoDownload.FETCH, download("21.0"))
+        assertEquals(AutoDownload.SKIP, download("20.0"))
+        assertEquals(AutoDownload.SKIP, download("19.0"))
+        // Nothing installed is left behind by going back a version
+        assertEquals(AutoDownload.INSTALL_NEWER, download("21.0", patchedVersion = "20.5"))
+        assertEquals(AutoDownload.STOCK_NEWER, download("21.0", useMount = true))
+    }
+
+    @Test
+    fun `an app accepted for another device or waiting for Morphe is left alone`() {
+        val accepted = item(
+            BatchItemState.READY, source = saved("19.0"), accepted = setOf(BatchItemState.NEWER_ANDROID)
+        )
+        val outdated = item(BatchItemState.OUTDATED_MANAGER, source = saved("19.0"))
+
+        assertEquals(AutoDownload.SKIP, accepted.autoDownload(target("20.0"), canVerifySignature = true))
+        assertEquals(AutoDownload.SKIP, outdated.autoDownload(target("20.0"), canVerifySignature = true))
     }
 
     @Test
@@ -161,6 +187,29 @@ class BatchApkAutoDownloadTest {
     }
 
     @Test
+    fun `an APK of the wrong kind is swapped whatever its version`() {
+        listOf(BatchItemState.FOREIGN_ABI, BatchItemState.SPLIT_ARCHIVE).forEach { state ->
+            val current = item(state, source = saved("20.0"))
+
+            assertTrue(current.autoDownloadWanted(target("20.0"), canVerifySignature = true))
+            assertTrue(current.autoDownloadWanted(null, canVerifySignature = true))
+            // The signature of what comes in its place still has to be checked
+            assertEquals(AutoDownload.UNVERIFIABLE, current.autoDownload(target("20.0"), canVerifySignature = false))
+        }
+    }
+
+    @Test
+    fun `an APK accepted for another device is left alone`() {
+        val current = item(
+            BatchItemState.READY,
+            source = saved("19.0"),
+            accepted = setOf(BatchItemState.FOREIGN_ABI)
+        )
+
+        assertFalse(current.autoDownloadWanted(target("20.0"), canVerifySignature = true))
+    }
+
+    @Test
     fun `an app with nothing to gain from a download is left alone`() {
         val behind = saved("19.0")
 
@@ -178,7 +227,11 @@ class BatchApkAutoDownloadTest {
 
     @Test
     fun `a version accepted despite the patches is left alone`() {
-        val current = item(BatchItemState.READY, source = saved("19.0"), forceVersionMismatch = true)
+        val current = item(
+            BatchItemState.READY,
+            source = saved("19.0"),
+            accepted = setOf(BatchItemState.VERSION_MISMATCH)
+        )
 
         assertFalse(current.autoDownloadWanted(target("20.0"), canVerifySignature = true))
     }
@@ -247,7 +300,7 @@ class BatchApkAutoDownloadTest {
         state: BatchItemState,
         source: BatchApkSource? = null,
         selectionEdited: Boolean = false,
-        forceVersionMismatch: Boolean = false,
+        accepted: Set<BatchItemState> = emptySet(),
         bundleUids: List<Int> = emptyList(),
         chosenBundleUid: Int? = null,
         useMount: Boolean = false,
@@ -260,12 +313,12 @@ class BatchApkAutoDownloadTest {
         selection = patchedFrom.associateWith { setOf("Patch") },
         options = emptyMap(),
         bundles = bundleUids.map { uid ->
-            BatchBundleRef(uid, "Test", version = null, patchNames = emptySet(), renamingPatchNames = emptySet())
+            RunSource(uid, "Test", version = null, patchNames = emptySet(), renamingPatchNames = emptySet())
         },
         state = state,
         useMount = useMount,
         selectionEdited = selectionEdited,
-        forceVersionMismatch = forceVersionMismatch,
+        accepted = accepted,
         chosenBundleUid = chosenBundleUid,
         versionTargets = versionTargets
     )

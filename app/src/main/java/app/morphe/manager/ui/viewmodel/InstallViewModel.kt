@@ -8,7 +8,6 @@ package app.morphe.manager.ui.viewmodel
 import android.app.Application
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
@@ -18,6 +17,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.morphe.manager.R
 import app.morphe.manager.data.room.apps.installed.InstallType
+import app.morphe.manager.data.room.apps.installed.reinstallsByMount
 import app.morphe.manager.domain.apk.AppDataResolver
 import app.morphe.manager.domain.apk.LocalApkSources
 import app.morphe.manager.domain.apk.PM
@@ -33,14 +33,15 @@ import app.morphe.manager.service.ForegroundWork
 import app.morphe.manager.ui.model.ConflictAnswer
 import app.morphe.manager.ui.model.InstallConflictReason
 import app.morphe.manager.ui.model.InstallState
+import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.UnavailableInstallerAnswer
 import app.morphe.manager.ui.model.installConflictReason
+import app.morphe.manager.ui.model.installFailureText
 import app.morphe.manager.util.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 /** What a running mount install is doing, in the words its button shows. */
 @get:StringRes
@@ -77,23 +78,27 @@ class InstallViewModel(
         @StringRes val reason: Int?
     )
 
-    /**
-     * A mount install about to put back an older stock version of [label] than the one installed.
-     * Android keeps the app data across the downgrade, which an app that migrated it when updating
-     * may no longer open. [proceed] starts the same install again with the downgrade allowed.
-     */
-    data class MountDowngradeState(
-        val packageName: String,
-        val label: String,
-        val installedVersion: String,
-        val stockVersion: String,
-        val proceed: () -> Unit
+    /** The [conflict] that keeps [app] from being installed, see [InstallRequest.expects] for [isExpected]. */
+    data class AppConflict(
+        val app: PatchedApp,
+        val conflict: InstallState.Conflict,
+        val isExpected: Boolean
     )
 
     /**
-     * Mount operation state.
+     * A mount install about to put back an older stock version of [label] than the one installed.
+     * Android keeps the app data across the downgrade, which an app that migrated it when updating
+     * may no longer open.
      */
-    enum class MountOperation { UNMOUNTING, MOUNTING }
+    data class MountDowngrade(
+        val packageName: String,
+        val label: String,
+        val installedVersion: String,
+        val stockVersion: String
+    )
+
+    /** The app an installer is picked for, named by its package, and how many [installs] go through it. */
+    data class InstallerSubject(val packageName: String, val installs: Int)
 
     private data class MountStockCandidate(
         val file: File,
@@ -112,61 +117,73 @@ class InstallViewModel(
     var installedPackageName by mutableStateOf<String?>(null)
         private set
 
-    /** Set while the user is asked how to go on without the installer picked, see [answerUnavailableInstaller]. */
-    var unavailableInstaller by mutableStateOf<UnavailableInstaller?>(null)
-        private set
+    /** Which installer to use. */
+    val installerChoice = InstallQuestion<InstallerSubject, InstallerManager.Token>()
 
-    /** The app the user is asked to pick an installer for, null while they are not, see [answerInstallerChoice]. */
-    var installerChoiceFor by mutableStateOf<String?>(null)
-        private set
+    /** How to go on without the installer picked. */
+    val installerUnavailable = InstallQuestion<UnavailableInstaller, UnavailableInstallerAnswer>()
 
-    /** A mount install stopped until the user allows the stock app it restores to be older. */
-    var mountDowngradeDialog by mutableStateOf<MountDowngradeState?>(null)
-        private set
+    /** Whether the stock app a mount restores may be older than the one installed. */
+    val mountDowngrade = InstallQuestion<MountDowngrade, Boolean>()
 
-    /** Whether the installer asks the user something of its own, which the install waits on. */
-    val asksUser: Boolean
-        get() = unavailableInstaller != null || installerChoiceFor != null || mountDowngradeDialog != null
+    /** What to do about a conflict the screen does not show itself, see [InstallRequest.showsOutcome]. */
+    val conflict = InstallQuestion<AppConflict, ConflictAnswer>()
+
+    private val questions = listOf(installerChoice, installerUnavailable, mountDowngrade, conflict)
+
+    /** Whether an install waits for the user to answer a question of its own. */
+    val asksUser: Boolean get() = questions.any { it.subject != null }
 
     /** Installs one after another through this installer, see [InstallQueue]. */
-    val installQueue = InstallQueue(this, viewModelScope, app, messages)
+    val installQueue = InstallQueue(this, app, messages)
 
-    private var oneTimeInstallerToken: InstallerManager.Token? = null
-    private var selectedInstallerToken: InstallerManager.Token? = null
-    private var pendingInstallToken: InstallerManager.Token? = null
-    private var pendingAutoUninstallOnConflict: Boolean = false
-    private var pendingAllowSignatureMismatch: Boolean = false
-
-    var mountOperation: MountOperation? by mutableStateOf(null)
+    /** Whether an app is being mounted or unmounted as it is, without installing anything. */
+    var isMountBusy by mutableStateOf(false)
         private set
 
-    // The install being started, which only reports Installing once its checks have run
-    private var installStart: Job? = null
+    // The installs or the mount under way, with all they ask in between
+    private var job: Job? = null
+    private var foreground: ForegroundWork.Hold? = null
 
-    // Store pending install params for retry
-    private var pendingInstallFile: File? = null
-    private var pendingOriginalPackageName: String? = null
-    private var pendingPersistCallback: (suspend (String, InstallType) -> Boolean)? = null
-
-    // Track current installation type for proper persistence
-    var currentInstallType: InstallType = InstallType.DEFAULT
-        private set
+    // The install [installState] is about, for a conflict its screen shows to be settled
+    private var shownRun: InstallRun? = null
 
     /**
-     * Launches install work that must outlive the screen. The system keeps installing after the
-     * user walks away, and a result left unrecorded shows the app as never patched.
+     * Starts [work], the install of one app or of several, and ends in the state it returns. Does
+     * nothing while an earlier one goes on.
+     *
+     * It outlives the screen, as the system keeps installing after the user walks away, and a result
+     * left unrecorded shows the app as never patched. It is held in the foreground as [title] too,
+     * since the system ends a process left without one.
      */
-    private fun launchDetached(block: suspend CoroutineScope.() -> Unit): Job =
-        applicationScope.launch(Dispatchers.Main.immediate, block = block)
-
-    /**
-     * [launchDetached] for the install itself, held in the foreground as [title] for as long as
-     * it runs, since the system ends a process left without one once the user walks away.
-     */
-    private fun launchInstall(@StringRes title: Int, block: suspend CoroutineScope.() -> Unit): Job {
+    internal fun start(@StringRes title: Int, work: suspend () -> InstallState) {
+        // A second tap lands before the first one's checks are through
+        if (job?.isActive == true) return
         // Taken here rather than in the coroutine, while the screen that started it is still up
         val hold = foregroundWork.hold(OngoingContent(app.getText(title)))
-        return launchDetached { hold.use { block() } }
+        foreground = hold
+        job = applicationScope.launch(Dispatchers.Main.immediate) { hold.use { installState = work() } }
+    }
+
+    /** Runs [cleanup] once nothing is installing anymore, which may be right away. */
+    fun onceIdle(cleanup: () -> Unit) {
+        job?.invokeOnCompletion { cleanup() } ?: cleanup()
+    }
+
+    override fun onCleared() {
+        // Nobody is left to answer, while an install the system is busy with goes on to its end
+        questions.forEach { it.answer(null) }
+    }
+
+    /**
+     * Asks about [subject] and returns the answer, null where the user backs out or has left the screen.
+     * Nothing is installing meanwhile, so neither the state nor the foreground says so.
+     */
+    private suspend fun <S : Any, T : Any> InstallQuestion<S, T>.askUser(subject: S): T? {
+        val hold = foreground ?: return null
+        if (!viewModelScope.isActive) return null
+        installState = InstallState.Ready
+        return hold.letGoDuring { ask(subject) }
     }
 
     /** Reads the installers before the page offering them is opened, so that it opens with its list. */
@@ -178,348 +195,333 @@ class InstallViewModel(
     /** Gives up on an [InstallState.Installing.awaitingConfirmation] install, as dismissing its dialog would. */
     fun cancelAwaitingInstall() = sessionInstaller.cancelConfirmation()
 
+    /** Installs or mounts the app of [request]. */
+    fun install(request: InstallRequest) {
+        val run = runOf(request)
+        start(run.title) {
+            shownRun = run
+            settle(run, attempt(run))
+        }
+    }
+
+    /** [request] on its way, decided once whether it is mounted. */
+    internal fun runOf(request: InstallRequest, pick: InstallerPick = InstallerPick()) = InstallRun(
+        request = request,
+        mounts = request.builtForMount || request.record?.reinstallsByMount(installerManager.mountsByDefault()) == true,
+        pick = pick
+    )
+
+    private val InstallRun.title: Int
+        @StringRes get() = if (mounts) R.string.mounting_ellipsis else R.string.installing_ellipsis
+
     /**
-     * Start installation process using user's preferred installer or prompt for selection.
-     *
-     * @param allowSignatureMismatch Skips the signature pre-check and lets the platform decide,
-     * for rooted devices where a module removes the signature verification.
+     * Installs or mounts the app of [run], asking what its installer needs answered on the way. Returns
+     * how it ended: in a conflict where an app is in its way, and ready again where the user backed out.
      */
-    fun install(
-        outputFile: File,
-        originalPackageName: String,
-        onPersistApp: suspend (String, InstallType) -> Boolean,
-        autoUninstallOnConflict: Boolean = false,
-        allowSignatureMismatch: Boolean = false
-    ) {
-        // A second tap lands before the first one's checks report Installing
-        if (installState is InstallState.Installing || installStart?.isActive == true) return
+    internal suspend fun attempt(run: InstallRun): InstallState {
+        foreground?.update(OngoingContent(app.getText(run.title)))
+        val state = try {
+            if (run.mounts) mountBuild(run.request) else installBuild(run)
+        } catch (_: InstallCancelledException) {
+            InstallState.Ready
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e(TAG, "Install failed", e)
+            installFailed(e.simpleMessage() ?: e.javaClass.simpleName)
+        }
+        when (state) {
+            is InstallState.Installed -> run.request.onInstalled(state.packageName)
+            is InstallState.Conflict -> run.request.onFailed(state.hint.text(app.resources))
+            is InstallState.Error -> run.request.onFailed(state.message)
+            else -> run.request.onFailed(null)
+        }
+        tellOutcome(run.request, state)
+        return state
+    }
 
-        // Picked for this install alone, so whatever it stops at, the next one asks again
-        val pickedInstaller = oneTimeInstallerToken
-        oneTimeInstallerToken = null
+    /** Tells how the install of [request] failed where no screen does, or none anymore. */
+    private fun tellOutcome(request: InstallRequest, state: InstallState) {
+        val isScreenGone = !viewModelScope.isActive
+        if (request.showsOutcome && !isScreenGone) return
+        when (state) {
+            is InstallState.Error -> tellFailure(request.app.name, state.message)
+            // Asked about as long as there is a screen to do it on
+            is InstallState.Conflict -> if (isScreenGone) tellFailure(request.app.name, state.hint.text(app.resources))
+            else -> Unit
+        }
+    }
 
-        // Store for potential retry
-        pendingInstallFile = outputFile
-        pendingOriginalPackageName = originalPackageName
-        pendingPersistCallback = onPersistApp
-        pendingInstallToken = pickedInstaller ?: installerManager.getPreferredToken()
-        pendingAutoUninstallOnConflict = autoUninstallOnConflict
-        pendingAllowSignatureMismatch = allowSignatureMismatch
+    /** Tells the [reason] with the [name] of the app, as it may come up over any screen. */
+    private fun tellFailure(name: String, reason: String) {
+        messages.show("$name: $reason", long = true)
+    }
 
-        installStart = launchInstall(R.string.installing_ellipsis) {
-            // With an installer picked there is nothing to read first, so an install gone on with is
-            // never Ready in between, which the queue takes for the user backing out
-            if (pickedInstaller == null && prefs.afterPatching.get() == AfterPatching.ASK_INSTALLER) {
-                // The page reads them again itself, so those known are enough to open it at once
-                if (installerManager.knownEntries == null) {
-                    // Only the wait is bounded, as a check for root can't be canceled midway
-                    val read = readInstallersAhead()
-                    withTimeoutOrNull(INSTALLERS_READ_WAIT) { read.join() }
-                }
-                installerChoiceFor = originalPackageName
-                return@launchInstall
+    /**
+     * Asks about the conflict [run] ended in, and about each that comes up once it is settled, until the
+     * app is installed, fails, or is left at that. Any other [state] is returned as it is.
+     */
+    internal suspend fun settle(run: InstallRun, state: InstallState): InstallState {
+        var current = state
+        while (current is InstallState.Conflict) {
+            val isExpected = run.request.expects(current)
+            if (run.request.showsOutcome && !isExpected) break
+            val answer = conflict.askUser(AppConflict(run.request.app, current, isExpected)) ?: return InstallState.Ready
+            // Asked about once, so an uninstall given up on leaves the install to be started again
+            if (!makeWay(run, current, answer)) return InstallState.Ready
+            current = attempt(run)
+        }
+        return current
+    }
+
+    /**
+     * Settles the conflict [installState] shows and goes on with the install. It stays shown where its
+     * uninstall is given up on.
+     */
+    fun settleConflict(answer: ConflictAnswer) {
+        val shown = installState as? InstallState.Conflict ?: return
+        val run = shownRun ?: return
+        start(run.title) { if (makeWay(run, shown, answer)) settle(run, attempt(run)) else shown }
+    }
+
+    /** Makes way for [run] as [answer] has it, false where the app in its way stays after all. */
+    private suspend fun makeWay(run: InstallRun, conflict: InstallState.Conflict, answer: ConflictAnswer): Boolean {
+        // Once an app is gone, its signature has nothing left to conflict with
+        run.ignoresSignature = answer == ConflictAnswer.IGNORE_SIGNATURE
+        return run.ignoresSignature || uninstall(conflict.packageName, run)
+    }
+
+    /** Installs the app of [run] through the installer picked for it or the preferred one. */
+    private suspend fun installBuild(run: InstallRun): InstallState {
+        val request = run.request
+        val pick = run.pick
+        if (pick.isDeclined) return InstallState.Ready
+        if (pick.token == null && !request.isAutomatic && prefs.afterPatching.get() == AfterPatching.ASK_INSTALLER) {
+            if (!pickInstaller(run)) return InstallState.Ready
+        }
+        installState = InstallState.Installing()
+        // Settled ahead of the conflicts, so no app is uninstalled for an installer that can't be used
+        val installer = usableInstaller(run) ?: return InstallState.Ready
+
+        // APK metadata reads parse the archive on disk; keep them off the main thread
+        val packageInfo = withContext(Dispatchers.IO) {
+            pm.requirePackageInfo(request.file, PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS)
+        }
+        conflictAhead(run, packageInfo)?.let { return it }
+        val plan = installerManager.planFor(installer, request.file, packageInfo.packageName)
+        return installThrough(plan, run, packageInfo.packageName)
+    }
+
+    /** Has the user pick the installer of [run] and of all that share it, false where they back out. */
+    private suspend fun pickInstaller(run: InstallRun): Boolean {
+        // The page reads them again itself, so those known are enough to open it at once
+        if (installerManager.knownEntries == null) {
+            // Only the wait is bounded, as a check for root can't be canceled midway
+            val read = readInstallersAhead()
+            withTimeoutOrNull(INSTALLERS_READ_WAIT) { read.join() }
+        }
+        return settlePick(
+            run.pick,
+            installerChoice.askUser(InstallerSubject(run.request.app.originalPackageName, run.pick.installs))
+        )
+    }
+
+    private fun settlePick(pick: InstallerPick, token: InstallerManager.Token?): Boolean {
+        pick.token = token
+        pick.isDeclined = token == null
+        return token != null
+    }
+
+    /** The installer [InstallRun] goes through. */
+    private val InstallRun.token: InstallerManager.Token
+        get() = pick.token ?: installerManager.getPreferredToken()
+
+    /**
+     * The installer the app of [run] goes through, once it can be used. Where it can't the user is asked
+     * how to go on: a retry goes through that same one, and a choice of another offers every one in its
+     * place, for the installs sharing the pick alone. Null where they back out.
+     */
+    private suspend fun usableInstaller(run: InstallRun): InstallerManager.Token? {
+        while (true) {
+            val token = run.token
+            val availability = installerManager.availability(token)
+            if (availability.available) return token
+
+            val installer = withContext(Dispatchers.IO) { installerManager.describeEntry(token) }
+            Log.d(TAG, "${installer.label} unavailable, asking how to go on")
+            readInstallersAhead()
+            val answer = installerUnavailable.askUser(UnavailableInstaller(installer, availability.reason))
+            val goesOn = when (answer) {
+                UnavailableInstallerAnswer.RETRY -> settlePick(run.pick, token)
+                UnavailableInstallerAnswer.CHOOSE_ANOTHER -> pickInstaller(run)
+                null -> settlePick(run.pick, null)
             }
-
+            if (!goesOn) return null
             installState = InstallState.Installing()
-
-            try {
-                // APK metadata reads parse the archive on disk; keep them off the main thread
-                val [packageInfo, existingInfo] = withContext(Dispatchers.IO) {
-                    val pi = pm.requirePackageInfo(outputFile, PackageManager.GET_META_DATA or PackageManager.GET_PERMISSIONS)
-                    pi to pm.getPackageInfo(pi.packageName)
-                }
-
-                val targetPackageName = packageInfo.packageName
-
-                // Check version - can't downgrade
-                if (existingInfo != null && pm.getVersionCode(packageInfo) < pm.getVersionCode(existingInfo)) {
-                    Log.i(TAG, "Version downgrade detected - showing conflict")
-                    installState = conflictState(targetPackageName)
-                    return@launchInstall
-                }
-                // Check signature mismatch before launching the installer - avoids
-                // INSTALL_FAILED_UPDATE_INCOMPATIBLE from the system PackageInstaller. A copy in
-                // another profile or the archive blocks the install as much as one installed here
-                if (!allowSignatureMismatch) {
-                    val mismatch = withContext(Dispatchers.IO) {
-                        pm.hasSignatureMismatch(targetPackageName, outputFile)
-                    }
-                    if (mismatch) {
-                        if (!tryAutoUninstallSignatureConflict(targetPackageName)) {
-                            Log.i(TAG, "Signature mismatch detected for $targetPackageName - showing conflict")
-                            installState = signatureConflictState(targetPackageName)
-                            return@launchInstall
-                        }
-                    }
-                    // Apps of the original developer can hold permissions it declares, which only one signer may
-                    val holders = withContext(Dispatchers.IO) { pm.foreignPermissionHolders(packageInfo, outputFile) }
-                    permissionConflictState(holders)?.let { conflict ->
-                        Log.i(TAG, "Permissions of $targetPackageName are held by ${holders.map { it.packageName }}")
-                        installState = conflict
-                        return@launchInstall
-                    }
-                }
-
-                // Plan resolution probes installer availability on disk; keep off main
-                val resolved = withContext(Dispatchers.IO) {
-                    selectedInstallerToken = pickedInstaller
-                    installerManager.resolvePlanWithStatus(
-                        outputFile,
-                        targetPackageName,
-                        tokenOverride = selectedInstallerToken
-                    )
-                }
-
-                Log.d(TAG, "Resolved plan: ${resolved.plan::class.java.simpleName}")
-
-                // Check if installer is unavailable
-                if (resolved.preferredUnavailable) {
-                    val actualToken = selectedInstallerToken ?: resolved.preferredToken
-                    when (actualToken) {
-                        InstallerManager.Token.Shizuku,
-                        InstallerManager.Token.ShizukuPlayStore,
-                        InstallerManager.Token.Root,
-                        InstallerManager.Token.RootPlayStore -> {
-                            val installer = installerManager.describeEntry(actualToken)
-                            Log.d(TAG, "${installer.label} unavailable, asking how to go on")
-                            unavailableInstaller = UnavailableInstaller(installer, resolved.unavailabilityReason)
-                            readInstallersAhead()
-                            installState = InstallState.Ready
-                            selectedInstallerToken = null
-                            return@launchInstall
-                        }
-                        else -> {
-                            // For other installers, proceed with fallback
-                            selectedInstallerToken = null
-                        }
-                    }
-                }
-
-                // Execute the installation plan
-                executeInstallPlan(resolved.plan, outputFile, onPersistApp)
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Install failed", e)
-                handleInstallError(
-                    app.getString(
-                        R.string.install_app_fail,
-                        e.simpleMessage() ?: e.javaClass.simpleName
-                    )
-                )
-            }
         }
     }
 
     /**
-     * Installs [outputFile] through [plan] and moves to the state its result calls for. The install
-     * itself is the same for every caller, see [ApkInstaller].
+     * Installs the app of [run] as [packageName] through [plan]. The install itself is the same for every
+     * caller, see [ApkInstaller].
      */
-    private suspend fun executeInstallPlan(
+    private suspend fun installThrough(
         plan: InstallerManager.InstallPlan,
-        outputFile: File,
-        onPersistApp: suspend (String, InstallType) -> Boolean
-    ) {
-        currentInstallType = plan.installType
-        pendingInstallToken = plan.token
-        val targetPackageName = readPackageName(outputFile)
+        run: InstallRun,
+        packageName: String
+    ): InstallState {
         val external = plan as? InstallerManager.InstallPlan.External
         external?.let { messages.show(R.string.installer_external_launched, it.installerLabel) }
 
-        val result = try {
-            coroutineScope {
-                // Only a session waits on a dialog it can lose, the others report their state alone
-                val confirmation = launch {
-                    sessionInstaller.awaitingConfirmation.collect {
-                        installState = InstallState.Installing(awaitingConfirmation = it)
-                    }
-                }
-                apkInstaller.install(plan, outputFile, targetPackageName).also { confirmation.cancel() }
-            }
-        } catch (_: InstallCancelledException) {
-            installState = InstallState.Ready
-            return
-        }
-
-        when (result) {
+        return when (val result = showingConfirmation { apkInstaller.install(plan, run.request.file, packageName) }) {
             InstallResult.Success -> {
-                val recorded = onPersistApp(targetPackageName, plan.installType)
-                handleInstallSuccess(targetPackageName, recorded)
+                val recorded = run.request.onPersistApp(packageName, plan.installType)
                 external?.let { messages.show(R.string.installer_external_success, it.installerLabel) }
+                installed(packageName, recorded)
             }
-            is InstallResult.Conflict -> handleConflict(targetPackageName, result.message)
+            is InstallResult.Conflict -> conflictReported(run, packageName, result.message)
             is InstallResult.Failure -> when {
-                result.message.isSignatureRejection() -> handleConflict(targetPackageName, result.message)
-                plan.token.usesShizuku -> handleInstallError(formatShizukuInstallError(result.message))
-                else -> handleInstallError(
-                    app.getString(R.string.install_app_fail, result.message ?: app.getString(R.string.patcher_unknown_error))
-                )
+                result.message.isSignatureRejection() -> conflictReported(run, packageName, result.message)
+                else -> installFailed(result.message, throughShizuku = plan.token.usesShizuku)
             }
-            is InstallResult.Unconfirmed -> handleInstallError(
-                app.getString(R.string.installer_external_timeout, result.installerLabel)
-            )
+            is InstallResult.Unconfirmed ->
+                InstallState.Error(app.getString(R.string.installer_external_timeout, result.installerLabel))
         }
-    }
-
-    /** Package name [apk] installs as. */
-    private suspend fun readPackageName(apk: File): String = withContext(Dispatchers.IO) {
-        pm.requirePackageInfo(apk).packageName
     }
 
     /**
-     * Install with root/mount.
+     * Runs [work] with [installState] telling while it waits on a system dialog. Only a session and an
+     * uninstall wait on one they can lose, what goes through anything else reports its state alone.
      */
-    fun installMount(
-        outputFile: File,
-        inputFile: File?,
-        inputIsTemporary: Boolean,
-        packageName: String,
-        onPersistApp: suspend (String, InstallType) -> Boolean,
-        waitForStockInstall: Boolean = false,
-        allowDowngrade: Boolean = false
-    ) {
-        if (installState is InstallState.Installing) return
+    private suspend fun <R> showingConfirmation(work: suspend () -> R): R = coroutineScope {
+        val confirmation = launch {
+            sessionInstaller.awaitingConfirmation.collect {
+                installState = InstallState.Installing(awaitingConfirmation = it)
+            }
+        }
+        work().also { confirmation.cancel() }
+    }
 
-        // Leaving the screen must not stop the install between writing the module and
-        // recording it, or the app runs a build the record does not know
-        launchInstall(R.string.mounting_ellipsis) {
-            currentInstallType = InstallType.MOUNT
-            installState = InstallState.Installing()
-            var recorded = false
-            var recordCreated = false
-            // Until the new module is staged, a failure leaves the one already there untouched
-            val hadModule = runCatching { rootInstaller.hasModuleCopies(packageName) }.getOrDefault(false)
-            var moduleStaged = false
+    /**
+     * Installs with root/mount.
+     */
+    private suspend fun mountBuild(request: InstallRequest): InstallState {
+        val outputFile = request.file
+        val packageName = request.app.originalPackageName
+        installState = InstallState.Installing()
+        var recorded = false
+        var recordCreated = false
+        // Until the new module is staged, a failure leaves the one already there untouched
+        val hadModule = runCatching { rootInstaller.hasModuleCopies(packageName) }.getOrDefault(false)
+        var moduleStaged = false
 
-            try {
-                val inputs = withContext(Dispatchers.IO) {
-                    val patchedInfo = pm.requirePackageInfo(outputFile)
-                    val savedOriginal = originalApkRepository.get(packageName)?.filePath?.let(::File)
+        try {
+            val inputs = withContext(Dispatchers.IO) {
+                val patchedInfo = pm.requirePackageInfo(outputFile)
+                val savedOriginal = originalApkRepository.get(packageName)?.filePath?.let(::File)
 
-                    MountInstallInputs(
-                        patchedInfo = patchedInfo,
-                        installedInfo = pm.getPackageInfo(packageName),
-                        stockFiles = listOfNotNull(inputFile, savedOriginal).filter { it.exists() }.distinct()
-                    )
-                }
-
-                val packageInfo = inputs.patchedInfo
-                var stockInfo = inputs.installedInfo
-                val label = with(pm) { packageInfo.label() }
-                val patchedVersion = packageInfo.versionName?.takeUnless { it.isBlank() } ?: "unknown"
-                // Bind mount only replaces the APK file, so matching versionName is enough;
-                // versionCodes routinely differ across split-APK variants of the same release.
-                fun PackageInfo.matchesPatched() =
-                    packageName == this.packageName &&
-                            versionName == patchedVersion
-
-                // Either file can be a split archive, read through its base module, so they are
-                // only read when the installed app does not already match or does not read as stock
-                suspend fun findRestorableStock() = withContext(Dispatchers.IO) {
-                    inputs.stockFiles.firstNotNullOfOrNull { file ->
-                        rootInstaller.readStockInfo(file)
-                            ?.takeIf { it.matchesPatched() }
-                            ?.let { MountStockCandidate(file, it) }
-                    }
-                }
-                val restorableStock = if (stockInfo?.matchesPatched() == true) null else findRestorableStock()
-
-                // Only worth waiting for when nothing here can restore the stock app, since the
-                // install below reinstalls a matching one and waits for it on its own
-                if (waitForStockInstall && restorableStock == null && stockInfo != null && !stockInfo.matchesPatched()) {
-                    stockInfo = waitForInstalledStockVersion(
-                        packageName = packageName,
-                        versionName = patchedVersion
-                    ) ?: stockInfo
-                }
-
-                val stockMatchesPatched = stockInfo?.matchesPatched() == true
-
-                val stockCandidate = restorableStock.takeUnless { stockMatchesPatched }
-
-                // Check version mismatch for mount
-                val stockVersion = stockInfo?.versionName
-                if (stockInfo != null && !stockMatchesPatched && stockCandidate == null) {
-                    handleInstallError(
-                        app.getString(
-                            R.string.mount_version_mismatch_message,
-                            patchedVersion,
-                            stockVersion ?: "unknown"
-                        )
-                    )
-                    return@launchInstall
-                }
-
-                // Check for base APK - app must be installed for mount
-                if (stockInfo == null) {
-                    if (stockCandidate == null || packageInfo.splitNames.isNotEmpty()) {
-                        handleInstallError(app.getString(R.string.installer_hint_generic))
-                        return@launchInstall
-                    }
-                }
-
-                // The stock app is installed again with downgrades allowed, so an older one only goes
-                // over a newer install once the user agrees to it
-                val retry = {
-                    installMount(
-                        outputFile, inputFile, inputIsTemporary, packageName, onPersistApp,
-                        waitForStockInstall, allowDowngrade = true
-                    )
-                }
-                if (!allowDowngrade && stopsForDowngrade(label, stockInfo, stockCandidate?.info, retry)) {
-                    return@launchInstall
-                }
-
-                // Install as root. The build is recorded once the module is staged, and before it
-                // is switched in, so the record never trails what the module mounts at boot
-                rootInstaller.install(
-                    outputFile,
-                    stockCandidate?.file,
-                    packageName,
-                    patchedVersion,
-                    label,
-                    repairStock = { findRestorableStock()?.file },
-                    onStage = { installState = InstallState.Installing(it) },
-                    onStaged = {
-                        val hadRecord = installedAppRepository.get(packageName) != null
-                        recorded = onPersistApp(packageInfo.packageName, InstallType.MOUNT)
-                        recordCreated = recorded && !hadRecord
-                        moduleStaged = true
-                    }
+                MountInstallInputs(
+                    patchedInfo = patchedInfo,
+                    installedInfo = pm.getPackageInfo(packageName),
+                    stockFiles = listOfNotNull(request.stockApk, savedOriginal).filter { it.exists() }.distinct()
                 )
+            }
 
-                // Mount
-                installState = InstallState.Installing(MountStage.MOUNTING)
-                rootInstaller.mount(packageName)
+            val packageInfo = inputs.patchedInfo
+            val stockInfo = inputs.installedInfo
+            val label = with(pm) { packageInfo.label() }
+            val patchedVersion = packageInfo.versionName?.takeUnless { it.isBlank() } ?: "unknown"
+            // Bind mount only replaces the APK file, so matching versionName is enough;
+            // versionCodes routinely differ across split-APK variants of the same release.
+            fun PackageInfo.matchesPatched() =
+                packageName == this.packageName &&
+                        versionName == patchedVersion
 
-                // Drop only caller-owned temporary inputs; persistent saved originals must survive
-                // for future root mount updates.
-                if (inputIsTemporary) inputFile?.delete()
-
-                // Success
-                handleInstallSuccess(packageName, recorded)
-
-            } catch (e: Exception) {
-                Log.e(TAG, "Mount install failed", e)
-                handleInstallError(mountFailureMessage(e))
-
-                // The previous module still mounts its own build at the next boot, or stays unmounted
-                // when the installed app no longer matches it
-                if (moduleStaged || !hadModule) {
-                    try {
-                        rootInstaller.uninstall(packageName)
-                    } catch (_: Exception) {}
-                }
-
-                // The module is gone, so a record this attempt created would describe nothing,
-                // while one that was already there keeps the saved build to install again
-                if (recordCreated) {
-                    try {
-                        installedAppRepository.get(packageName)?.let { installedAppRepository.delete(it) }
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to remove the record of the failed mount", e)
-                    }
+            // Either file can be a split archive, read through its base module, so they are
+            // only read when the installed app does not already match or does not read as stock
+            suspend fun findRestorableStock() = withContext(Dispatchers.IO) {
+                inputs.stockFiles.firstNotNullOfOrNull { file ->
+                    rootInstaller.readStockInfo(file)
+                        ?.takeIf { it.matchesPatched() }
+                        ?.let { MountStockCandidate(file, it) }
                 }
             }
+            val restorableStock = if (stockInfo?.matchesPatched() == true) null else findRestorableStock()
+
+            val stockMatchesPatched = stockInfo?.matchesPatched() == true
+
+            val stockCandidate = restorableStock.takeUnless { stockMatchesPatched }
+
+            // Check version mismatch for mount
+            val stockVersion = stockInfo?.versionName
+            if (stockInfo != null && !stockMatchesPatched && stockCandidate == null) {
+                return InstallState.Error(
+                    app.getString(
+                        R.string.mount_version_mismatch_message,
+                        patchedVersion,
+                        stockVersion ?: "unknown"
+                    )
+                )
+            }
+
+            // Check for base APK - app must be installed for mount
+            if (stockInfo == null) {
+                if (stockCandidate == null || packageInfo.splitNames.isNotEmpty()) {
+                    return InstallState.Error(app.getString(R.string.installer_hint_generic))
+                }
+            }
+
+            // The stock app is installed again with downgrades allowed, so an older one only goes
+            // over a newer install once the user agrees to it
+            if (!allowsStock(label, stockInfo, stockCandidate?.info)) return InstallState.Ready
+
+            // Install as root. The build is recorded once the module is staged, and before it
+            // is switched in, so the record never trails what the module mounts at boot
+            rootInstaller.install(
+                outputFile,
+                stockCandidate?.file,
+                packageName,
+                patchedVersion,
+                label,
+                repairStock = { findRestorableStock()?.file },
+                onStage = { installState = InstallState.Installing(it) },
+                onStaged = {
+                    val hadRecord = installedAppRepository.get(packageName) != null
+                    recorded = request.onPersistApp(packageInfo.packageName, InstallType.MOUNT)
+                    recordCreated = recorded && !hadRecord
+                    moduleStaged = true
+                }
+            )
+
+            // Mount
+            installState = InstallState.Installing(MountStage.MOUNTING)
+            rootInstaller.mount(packageName)
+
+            // Drop only caller-owned temporary inputs; persistent saved originals must survive
+            // for future root mount updates.
+            if (request.deletesStockApk) request.stockApk?.delete()
+
+            return installed(packageName, recorded)
+        } catch (e: Exception) {
+            Log.e(TAG, "Mount install failed", e)
+
+            // The previous module still mounts its own build at the next boot, or stays unmounted
+            // when the installed app no longer matches it
+            if (moduleStaged || !hadModule) {
+                try {
+                    rootInstaller.uninstall(packageName)
+                } catch (_: Exception) {}
+            }
+
+            // The module is gone, so a record this attempt created would describe nothing,
+            // while one that was already there keeps the saved build to install again
+            if (recordCreated) {
+                try {
+                    installedAppRepository.get(packageName)?.let { installedAppRepository.delete(it) }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to remove the record of the failed mount", e)
+                }
+            }
+            return mountFailed(e)
         }
     }
 
@@ -527,104 +529,69 @@ class InstallViewModel(
      * Puts a mount another version replaced back from the copies its root module keeps, for an app
      * whose saved builds are gone, see [RootInstaller.restoreFromModule].
      */
-    fun restoreMountFromModule(packageName: String, version: String, allowDowngrade: Boolean = false) {
-        if (installState is InstallState.Installing) return
-
-        launchInstall(R.string.mounting_ellipsis) {
-            currentInstallType = InstallType.MOUNT
-            installState = InstallState.Installing()
-            try {
-                if (!allowDowngrade) {
-                    val installed = withContext(Dispatchers.IO) { pm.getPackageInfo(packageName) }
-                    val stock = rootInstaller.moduleStockInfo(packageName)
-                    val label = installed?.let { with(pm) { it.label() } } ?: packageName
-                    val retry = { restoreMountFromModule(packageName, version, allowDowngrade = true) }
-                    if (stopsForDowngrade(label, installed, stock, retry)) return@launchInstall
-                }
-                rootInstaller.restoreFromModule(packageName, version) { installState = InstallState.Installing(it) }
-                installState = InstallState.Installing(MountStage.MOUNTING)
-                rootInstaller.mount(packageName)
-                handleInstallSuccess(packageName)
-            } catch (e: Exception) {
-                // The module is kept, as it holds the only copies to try again from
-                Log.e(TAG, "Mount restore failed", e)
-                handleInstallError(mountFailureMessage(e))
+    fun restoreMountFromModule(packageName: String, version: String) = start(R.string.mounting_ellipsis) {
+        installState = InstallState.Installing()
+        var label = packageName
+        try {
+            val installed = withContext(Dispatchers.IO) {
+                pm.getPackageInfo(packageName)?.also { label = with(pm) { it.label() } }
             }
+            val stock = rootInstaller.moduleStockInfo(packageName)
+            if (!allowsStock(label, installed, stock)) return@start InstallState.Ready
+
+            rootInstaller.restoreFromModule(packageName, version) { installState = InstallState.Installing(it) }
+            installState = InstallState.Installing(MountStage.MOUNTING)
+            rootInstaller.mount(packageName)
+            installed(packageName)
+        } catch (e: Exception) {
+            // The module is kept, as it holds the only copies to try again from
+            Log.e(TAG, "Mount restore failed", e)
+            mountFailed(e).also { tellFailure(label, it.message) }
         }
     }
 
     /**
-     * Whether a mount install stops at [mountDowngradeDialog], as [stock] it installs with downgrades
-     * allowed is older than the [installed] app. The install ends Ready, and [retry] starts it again
-     * once the user agrees, rather than holding its foreground work while the dialog waits.
+     * Whether a mount install may put [stock] in place of the [installed] app, which it does with
+     * downgrades allowed. The user is asked about one that is older.
      */
-    private fun stopsForDowngrade(
-        label: String,
-        installed: PackageInfo?,
-        stock: PackageInfo?,
-        retry: () -> Unit
-    ): Boolean {
-        if (installed == null || stock == null || pm.getVersionCode(stock) >= pm.getVersionCode(installed)) return false
+    private suspend fun allowsStock(label: String, installed: PackageInfo?, stock: PackageInfo?): Boolean {
+        if (installed == null || stock == null || pm.getVersionCode(stock) >= pm.getVersionCode(installed)) return true
         Log.i(TAG, "Mount restores an older stock version of ${installed.packageName} - asking first")
-        mountDowngradeDialog = MountDowngradeState(
-            packageName = installed.packageName,
-            label = label,
-            installedVersion = installed.versionName ?: "unknown",
-            stockVersion = stock.versionName ?: "unknown",
-            proceed = retry
-        )
-        installState = InstallState.Ready
-        return true
+        val allowed = mountDowngrade.askUser(
+            MountDowngrade(
+                packageName = installed.packageName,
+                label = label,
+                installedVersion = installed.versionName ?: "unknown",
+                stockVersion = stock.versionName ?: "unknown"
+            )
+        ) == true
+        if (allowed) installState = InstallState.Installing()
+        return allowed
     }
 
-    /** Answers [mountDowngradeDialog], starting the mount install again when [proceed]. */
-    fun answerMountDowngrade(proceed: Boolean) {
-        val dialog = mountDowngradeDialog ?: return
-        // Started before the dialog goes, so the install queue never sees a Ready without it
-        if (proceed) dialog.proceed()
-        mountDowngradeDialog = null
+    private fun mountFailed(e: Exception) = when (e) {
+        is StockAppInstallException -> InstallState.Error(app.getString(R.string.mount_stock_restore_failed_message))
+        is StockApkMismatchException -> InstallState.Error(app.getString(R.string.mount_stock_mismatch_message))
+        else -> installFailed(e.simpleMessage() ?: e.javaClass.simpleName)
     }
-
-    private fun mountFailureMessage(e: Exception): String = when (e) {
-        is StockAppInstallException -> app.getString(R.string.mount_stock_restore_failed_message)
-        is StockApkMismatchException -> app.getString(R.string.mount_stock_mismatch_message)
-        else -> app.getString(R.string.install_app_fail, e.simpleMessage() ?: e.javaClass.simpleName)
-    }
-
-    fun installSavedMount(
-        outputFile: File,
-        packageName: String,
-        onPersistApp: suspend (String, InstallType) -> Boolean
-    ) = installMount(
-        outputFile = outputFile,
-        inputFile = null,
-        inputIsTemporary = false,
-        packageName = packageName,
-        onPersistApp = onPersistApp,
-        waitForStockInstall = true
-    )
 
     /**
      * Mount app (for root installer).
      */
-    fun mount(packageName: String, version: String) = viewModelScope.launch {
-        if (!stockMatchesMount(packageName, version)) return@launch
-        runMountOperation(R.string.failed_to_mount, "Failed to mount") { mountStep(packageName) }
+    fun mount(packageName: String, version: String) = runMountOperation(R.string.failed_to_mount) {
+        if (stockMatchesMount(packageName, version)) mountStep(packageName)
     }
 
     /**
      * Unmount app (for root installer).
      */
-    fun unmount(packageName: String) = viewModelScope.launch {
-        runMountOperation(R.string.failed_to_unmount, "Failed to unmount") { unmountStep(packageName) }
-    }
+    fun unmount(packageName: String) = runMountOperation(R.string.failed_to_unmount) { unmountStep(packageName) }
 
     /**
      * Remount app (unmount then mount).
      */
-    fun remount(packageName: String, version: String) = viewModelScope.launch {
-        if (!stockMatchesMount(packageName, version)) return@launch
-        runMountOperation(R.string.failed_to_mount, "Failed to remount") {
+    fun remount(packageName: String, version: String) = runMountOperation(R.string.failed_to_mount) {
+        if (stockMatchesMount(packageName, version)) {
             unmountStep(packageName)
             mountStep(packageName)
         }
@@ -635,343 +602,159 @@ class InstallViewModel(
      * mismatch otherwise, as a mount over another version would not run.
      */
     private suspend fun stockMatchesMount(packageName: String, version: String): Boolean {
-        val stockVersion = getInstalledStockVersion(packageName, version)
+        val stockVersion = withContext(Dispatchers.IO) { pm.getPackageInfo(packageName)?.versionName }
         if (stockVersion == null || stockVersion == version) return true
-        handleInstallError(app.getString(R.string.mount_version_mismatch_message, version, stockVersion))
+        messages.show(R.string.mount_version_mismatch_message, version, stockVersion, long = true)
         return false
     }
 
-    private suspend fun runMountOperation(
-        @StringRes failureMessage: Int,
-        logMessage: String,
-        steps: suspend () -> Unit
-    ) {
-        try {
-            steps()
-        } catch (e: Exception) {
-            messages.show(failureMessage, e.simpleMessage())
-            Log.e(TAG, logMessage, e)
-        } finally {
-            mountOperation = null
+    /**
+     * Runs the [steps] of a mount, unless an install or another mount is under way. They go on without
+     * the screen, as one left between two of them would leave the app unmounted.
+     */
+    private fun runMountOperation(@StringRes failureMessage: Int, steps: suspend () -> Unit) {
+        if (job?.isActive == true) return
+        isMountBusy = true
+        job = applicationScope.launch(Dispatchers.Main.immediate) {
+            try {
+                steps()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                messages.show(failureMessage, e.simpleMessage())
+                Log.e(TAG, "Mount operation failed", e)
+            } finally {
+                isMountBusy = false
+            }
         }
     }
 
     private suspend fun mountStep(packageName: String) {
-        mountOperation = MountOperation.MOUNTING
         messages.show(R.string.mounting_ellipsis)
         rootInstaller.mount(packageName)
         messages.show(R.string.mounted)
     }
 
     private suspend fun unmountStep(packageName: String) {
-        mountOperation = MountOperation.UNMOUNTING
         messages.show(R.string.unmounting_ellipsis)
         rootInstaller.unmount(packageName)
         messages.show(R.string.unmounted)
     }
 
     /**
-     * Goes on with the install the [unavailableInstaller] stopped, or leaves it at that for null. A retry
-     * goes through that same installer. A choice of another offers every installer in its place, the
-     * standard one among them, for this install alone.
+     * Uninstalls [packageName] for the app of [run] to take its place, silently where its installer
+     * can. False where the user keeps the app or the system refuses.
      */
-    fun answerUnavailableInstaller(answer: UnavailableInstallerAnswer?) {
-        val unavailable = unavailableInstaller ?: return
-        unavailableInstaller = null
-        when (answer) {
-            UnavailableInstallerAnswer.RETRY -> {
-                oneTimeInstallerToken = unavailable.installer.token
-                retryPendingInstall()
-            }
-            UnavailableInstallerAnswer.CHOOSE_ANOTHER -> installerChoiceFor = pendingOriginalPackageName
-            null -> Unit
-        }
-    }
-
-    /** Goes on with the install through [installer], picked for it alone, or leaves it at that for null. */
-    fun answerInstallerChoice(installer: InstallerManager.Token?) {
-        installerChoiceFor = null
-        if (installer == null) return
-        oneTimeInstallerToken = installer
-        retryPendingInstall()
-    }
-
-    /**
-     * Settles the conflict the install stopped at, or leaves the installed app as it is for null. Asked
-     * about once, so an uninstall given up on leaves the install to be started again.
-     */
-    fun answerConflict(answer: ConflictAnswer?) {
-        val conflict = installState as? InstallState.Conflict
-        resetInstallState()
-        when (answer) {
-            ConflictAnswer.UNINSTALL -> conflict?.let { requestUninstall(it.packageName, installAfterUninstall = true) }
-            ConflictAnswer.IGNORE_SIGNATURE -> installIgnoringSignatureMismatch()
-            null -> Unit
+    private suspend fun uninstall(packageName: String, run: InstallRun): Boolean {
+        installState = InstallState.Installing()
+        return try {
+            // Removed outside the manager since the conflict came up, it leaves nothing to uninstall
+            val isHere = withContext(Dispatchers.IO) { pm.packageOwner(packageName) } == PackageOwner.USER
+            if (isHere) showingConfirmation { installerManager.uninstall(packageName, run.token) }
+            true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            // A dismissed dialog says enough by itself, while a refusal is reported
+            if (e !is UninstallCancelledException) messages.show(R.string.uninstall_app_fail, e.simpleMessage())
+            false
         }
     }
 
     /**
-     * Launches system uninstall UI for [packageName] and suspends until the user confirms.
-     * Resets [installState] to [InstallState.Ready] after successful uninstall, or retries
-     * the pending install request when [installAfterUninstall] is true.
+     * Uninstalls [packageName], which another key signed, where the settings have an automatic install
+     * through Shizuku do so unasked. False where it is still in the way.
      */
-    fun requestUninstall(packageName: String, installAfterUninstall: Boolean = false) {
-        // Shown again as it was when uninstall does not go through
-        val earlierState = installState
-        viewModelScope.launch {
-            try {
-                uninstallForPendingInstall(packageName, installAfterUninstall, earlierState)
-                if (installAfterUninstall) {
-                    // The app is gone, so its signature has nothing left to conflict with
-                    if (!retryPendingInstall(allowSignatureMismatch = false, afterConflict = true)) {
-                        Log.w(TAG, "Cannot restart install after uninstall: pending install data missing")
-                        installState = InstallState.Ready
-                    }
-                } else {
-                    installState = InstallState.Ready
-                }
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                // User dismissed the dialog - keep current state, while a refusal is reported
-                if (e !is UninstallCancelledException) messages.show(R.string.uninstall_app_fail, e.simpleMessage())
-                if (installAfterUninstall) installState = earlierState
-            }
-        }
-    }
-
-    /**
-     * Retry the pending install with the signature check skipped, keeping the app data in place.
-     * This only completes on devices where a root module patches the platform signature
-     * verification; anywhere else the platform rejects the install and the conflict comes back.
-     */
-    fun installIgnoringSignatureMismatch() {
-        val originalPkg = pendingOriginalPackageName ?: return
-        Log.i(TAG, "Retrying install of $originalPkg with the signature check skipped")
-        retryPendingInstall(allowSignatureMismatch = true, afterConflict = true)
-    }
-
-    /**
-     * Starts the install the pending fields hold once more, or returns false when none is held.
-     *
-     * @param afterConflict Leaves the conflict the install stopped at and puts back the installer
-     * it was started with.
-     */
-    private fun retryPendingInstall(
-        allowSignatureMismatch: Boolean = pendingAllowSignatureMismatch,
-        afterConflict: Boolean = false
-    ): Boolean {
-        val file = pendingInstallFile ?: return false
-        val originalPkg = pendingOriginalPackageName ?: return false
-        val callback = pendingPersistCallback ?: return false
-
-        if (afterConflict) {
-            pendingInstallToken?.let { oneTimeInstallerToken = it }
-            installState = InstallState.Ready
-        }
-        install(file, originalPkg, callback, pendingAutoUninstallOnConflict, allowSignatureMismatch)
-        return true
-    }
-
-    /** @param earlierState What the install goes back to once Shizuku has failed, which leaves it to the system. */
-    private suspend fun uninstallForPendingInstall(
-        packageName: String,
-        installAfterUninstall: Boolean,
-        earlierState: InstallState
-    ) {
-        // Removed outside the manager since the conflict came up, the retry rebuilds what is left of it
-        if (installAfterUninstall && withContext(Dispatchers.IO) { pm.packageOwner(packageName) } != PackageOwner.USER) return
-        if (installAfterUninstall && shouldUseShizukuUninstallForPendingInstall()) {
-            installState = InstallState.Installing()
-            when (val result = sessionInstaller.uninstallShizuku(packageName)) {
-                UninstallResult.Success -> {
-                    if (waitUntilPackageRemoved(packageName)) {
-                        return
-                    }
-                    Log.w(TAG, "Shizuku uninstall reported success but $packageName is still installed")
-                    installState = earlierState
-                }
-                is UninstallResult.Failure -> {
-                    if (withContext(Dispatchers.IO) { pm.getPackageInfo(packageName) == null }) {
-                        return
-                    }
-                    Log.w(TAG, "Shizuku uninstall failed for $packageName: ${result.message}")
-                    installState = earlierState
-                }
-            }
-        }
-
-        sessionInstaller.uninstall(packageName)
-    }
-
-    private suspend fun tryAutoUninstallSignatureConflict(packageName: String): Boolean {
-        if (!pendingAutoUninstallOnConflict) return false
+    private suspend fun uninstallUnasked(packageName: String, run: InstallRun): Boolean {
+        if (!run.request.isAutomatic) return false
         if (!prefs.autoUninstallWithShizuku.get()) return false
-        if (!shouldUseShizukuUninstallForPendingInstall()) return false
+        if (!run.token.usesShizuku) return false
         // Only a package held by this user is removed by an uninstall here
         if (withContext(Dispatchers.IO) { pm.packageOwner(packageName) } != PackageOwner.USER) return false
 
         Log.i(TAG, "Auto-uninstalling $packageName before Shizuku auto-install")
-        return when (val result = sessionInstaller.uninstallShizuku(packageName)) {
-            UninstallResult.Success -> {
-                val removed = waitUntilPackageRemoved(packageName)
-                if (!removed) {
-                    Log.w(TAG, "Shizuku auto-uninstall reported success but $packageName is still installed")
-                }
-                removed
-            }
-            is UninstallResult.Failure -> {
-                Log.w(TAG, "Shizuku auto-uninstall failed for $packageName: ${result.message}")
-                false
-            }
-        }
+        return installerManager.uninstallSilently(packageName, run.token)
     }
 
-    private suspend fun waitUntilPackageRemoved(packageName: String): Boolean {
-        val timeoutAt = SystemClock.uptimeMillis() + UNINSTALL_VERIFY_TIMEOUT_MS
-        while (SystemClock.uptimeMillis() < timeoutAt) {
-            if (withContext(Dispatchers.IO) { pm.getPackageInfo(packageName) == null }) {
-                return true
-            }
-            delay(UNINSTALL_VERIFY_POLL_MS.milliseconds)
-        }
-        return withContext(Dispatchers.IO) { pm.getPackageInfo(packageName) == null }
-    }
-
-    private suspend fun shouldUseShizukuUninstallForPendingInstall(): Boolean {
-        val token = pendingInstallToken
-            ?: oneTimeInstallerToken
-            ?: selectedInstallerToken
-            ?: installerManager.getPreferredToken()
-
-        return token.usesShizuku && withContext(Dispatchers.IO) {
-            sessionInstaller.shizukuAvailability().available
-        }
-    }
-
-    /**
-     * Resets install state back to [InstallState.Ready].
-     * Used when the user leaves a conflict or an error without taking action.
-     */
-    fun resetInstallState() {
-        installState = InstallState.Ready
-    }
-
-    fun openApp() {
-        installedPackageName?.let { pm.launch(it) }
-    }
-
-    fun mountsByDefault(): Boolean = installerManager.mountsByDefault()
-
-    private suspend fun getInstalledStockVersion(packageName: String, expectedVersion: String): String? {
-        val currentVersion = withContext(Dispatchers.IO) {
-            pm.getPackageInfo(packageName)?.versionName
-        }
-        if (currentVersion == null || currentVersion == expectedVersion) return currentVersion
-
-        return waitForInstalledStockVersion(packageName, expectedVersion)?.versionName ?: currentVersion
-    }
-
-    private suspend fun waitForInstalledStockVersion(
-        packageName: String,
-        versionName: String
-    ): PackageInfo? {
-        var matchingInfo: PackageInfo? = null
-        withTimeoutOrNull(STOCK_INSTALL_SETTLE_TIMEOUT) {
-            while (matchingInfo == null) {
-                val info = withContext(Dispatchers.IO) { pm.getPackageInfo(packageName) }
-                if (info?.versionName == versionName) {
-                    matchingInfo = info
-                } else {
-                    delay(STOCK_INSTALL_SETTLE_POLL)
-                }
-            }
-        }
-        return matchingInfo
+    /** Opens [packageName], the app just installed unless another is named. */
+    fun openApp(packageName: String? = installedPackageName) {
+        packageName?.let { pm.launch(it) }
     }
 
     /** Reports [packageName] as installed, and tells the user when no record of it was [recorded]. */
-    private fun handleInstallSuccess(packageName: String, recorded: Boolean = true) {
-        selectedInstallerToken = null
+    private fun installed(packageName: String, recorded: Boolean = true): InstallState {
         installedPackageName = packageName
         appDataResolver.invalidate(packageName)
-        installState = InstallState.Installed(packageName)
         if (!recorded) messages.show(R.string.install_app_not_recorded, long = true)
+        return InstallState.Installed(packageName)
     }
 
-    private fun handleInstallError(message: String) {
-        selectedInstallerToken = null
-        installState = InstallState.Error(message)
-    }
+    private fun installFailed(reason: String?, throughShizuku: Boolean = false) =
+        InstallState.Error(app.resources.installFailureText(reason, throughShizuku))
 
-    private fun formatShizukuInstallError(message: String?): String {
-        val raw = message?.takeIf { it.isNotBlank() }
-        val lower = raw.orEmpty().lowercase()
-        val summary = when {
-            "permission" in lower || "denied" in lower ->
-                app.getString(R.string.installer_shizuku_error_permission)
-            "timed out" in lower || "timeout" in lower ->
-                app.getString(R.string.installer_shizuku_error_timeout)
-            "downgrade" in lower ->
-                app.getString(R.string.installer_shizuku_error_downgrade)
-            "update_incompatible" in lower ||
-                    "signatures do not match" in lower ||
-                    "signature" in lower ->
-                app.getString(R.string.installer_shizuku_error_signature)
-            "invalid_apk" in lower ||
-                    "parse_error" in lower ||
-                    "failed to parse" in lower ->
-                app.getString(R.string.installer_shizuku_error_invalid_apk)
-            "user_restricted" in lower ||
-                    "failed_user" in lower ||
-                    "profile" in lower ->
-                app.getString(R.string.installer_shizuku_error_user_profile)
-            else -> raw ?: app.getString(R.string.patcher_unknown_error)
+    /**
+     * What keeps the APK of [run], described by [packageInfo], from being installed, as far as it shows
+     * without trying. Null where nothing does.
+     */
+    private suspend fun conflictAhead(run: InstallRun, packageInfo: PackageInfo): InstallState.Conflict? {
+        val apk = run.request.file
+        val packageName = packageInfo.packageName
+        val existingInfo = withContext(Dispatchers.IO) { pm.getPackageInfo(packageName) }
+
+        // Check version - can't downgrade
+        if (existingInfo != null && pm.getVersionCode(packageInfo) < pm.getVersionCode(existingInfo)) {
+            Log.i(TAG, "Version downgrade detected - showing conflict")
+            return conflictWith(packageName, apk)
+        }
+        if (run.ignoresSignature) return null
+
+        // Check signature mismatch before launching the installer - avoids
+        // INSTALL_FAILED_UPDATE_INCOMPATIBLE from the system PackageInstaller. A copy in
+        // another profile or the archive blocks the install as much as one installed here
+        val mismatch = withContext(Dispatchers.IO) { pm.hasSignatureMismatch(packageName, apk) }
+        if (mismatch && !uninstallUnasked(packageName, run)) {
+            Log.i(TAG, "Signature mismatch detected for $packageName - showing conflict")
+            return signatureConflict(run, packageName)
         }
 
-        return if (raw != null && raw != summary) {
-            app.getString(R.string.installer_shizuku_install_fail_with_details, summary, raw)
-        } else {
-            app.getString(R.string.installer_shizuku_install_fail, summary)
+        // Apps of the original developer can hold permissions it declares, which only one signer may
+        val holders = withContext(Dispatchers.IO) { pm.foreignPermissionHolders(packageInfo, apk) }
+        return permissionConflict(holders)?.also {
+            Log.i(TAG, "Permissions of $packageName are held by ${holders.map { it.packageName }}")
         }
     }
 
-    private suspend fun handleConflict(targetPackageName: String, conflictMessage: String?) {
-        Log.i(TAG, "Signature conflict for $targetPackageName")
-        val permissionConflict = if (conflictMessage.isPermissionRejection()) permissionConflictState(conflictMessage) else null
-        if (permissionConflict != null) {
-            installState = permissionConflict
-        } else if (withContext(Dispatchers.IO) { pm.packageOwner(targetPackageName) } != null) {
-            installState = signatureConflictState(targetPackageName)
-        } else if (conflictMessage.isCertificateRejection()) {
+    /** What the system turned the APK of [run] down for with [message], a conflict where an app is in its way. */
+    private suspend fun conflictReported(run: InstallRun, packageName: String, message: String?): InstallState {
+        Log.i(TAG, "Signature conflict for $packageName")
+        val permissionConflict = if (message.isPermissionRejection()) permissionConflict(run.request.file, message) else null
+        return when {
+            permissionConflict != null -> permissionConflict
+            withContext(Dispatchers.IO) { pm.packageOwner(packageName) } != null -> signatureConflict(run, packageName)
             // The system compared it with a copy it doesn't show here, which another user or profile holds
-            installState = InstallState.Conflict(targetPackageName, owner = PackageOwner.ELSEWHERE)
-        } else {
+            message.isCertificateRejection() -> InstallState.Conflict(packageName, owner = PackageOwner.ELSEWHERE)
             // A package the system does not know at all - not a real signature conflict (e.g. renamed package)
-            handleInstallError(app.getString(R.string.install_app_fail, conflictMessage ?: app.getString(R.string.patcher_unknown_error)))
+            else -> installFailed(message)
         }
     }
 
     /**
-     * Conflict state for [packageName], offering the signature bypass only when the certificates
+     * The conflict of [run] with [packageName], offering the signature bypass only when the certificates
      * are the actual blocker, the device has root, and the current attempt did not already skip
      * the check. Reading the signatures beats parsing installer output, because the platform
      * reports downgrades and certificate mismatches through the same conflict status.
      */
-    private suspend fun signatureConflictState(packageName: String): InstallState.Conflict {
-        val outputFile = pendingInstallFile
-        val canIgnore = !pendingAllowSignatureMismatch && outputFile != null &&
-                withContext(Dispatchers.IO) {
-                    rootInstaller.hasRootAccess() && pm.hasSignatureMismatch(packageName, outputFile)
-                }
-
-        return conflictState(packageName, canIgnore)
+    private suspend fun signatureConflict(run: InstallRun, packageName: String): InstallState.Conflict {
+        val apk = run.request.file
+        val canIgnore = !run.ignoresSignature && withContext(Dispatchers.IO) {
+            rootInstaller.hasRootAccess() && pm.hasSignatureMismatch(packageName, apk)
+        }
+        return conflictWith(packageName, apk, canIgnore)
     }
 
     /**
      * Conflict over permissions [holders] hold, or null when there are none. It names the first holder
      * this user can uninstall, so each uninstall and the retry after it move on to the next.
      */
-    private suspend fun permissionConflictState(holders: List<PackageInfo>): InstallState.Conflict? {
+    private suspend fun permissionConflict(holders: List<PackageInfo>): InstallState.Conflict? {
         if (holders.isEmpty()) return null
         val owned = withContext(Dispatchers.IO) {
             holders.map { it to (pm.packageOwner(it.packageName) ?: PackageOwner.USER) }
@@ -982,30 +765,27 @@ class InstallViewModel(
     }
 
     /**
-     * [permissionConflictState] for the pending APK the system turned down with [message], down to the
-     * one holder the message names for a permission group, which [PM.foreignPermissionHolders] leaves out.
+     * [permissionConflict] for the [apk] the system turned down with [message], down to the one holder
+     * the message names for a permission group, which [PM.foreignPermissionHolders] leaves out.
      */
-    private suspend fun permissionConflictState(message: String?): InstallState.Conflict? {
-        val apk = pendingInstallFile ?: return null
+    private suspend fun permissionConflict(apk: File, message: String?): InstallState.Conflict? {
         val holders = withContext(Dispatchers.IO) {
             val info = pm.getPackageInfo(apk, PackageManager.GET_PERMISSIONS) ?: return@withContext emptyList()
             pm.foreignPermissionHolders(info, apk).ifEmpty {
                 listOfNotNull(message?.let(OWNED_BY::find)?.groupValues?.get(1)?.let(pm::getKnownPackageInfo))
             }
         }
-        return permissionConflictState(holders)
+        return permissionConflict(holders)
     }
 
-    private suspend fun conflictState(packageName: String, canIgnoreSignatureMismatch: Boolean = false) =
+    private suspend fun conflictWith(packageName: String, apk: File, canIgnoreSignatureMismatch: Boolean = false) =
         withContext(Dispatchers.IO) {
-            val apk = pendingInstallFile
-            val keys = apk?.let { pm.keyConflict(packageName, it) }
+            val keys = pm.keyConflict(packageName, apk)
             InstallState.Conflict(
                 packageName,
                 canIgnoreSignatureMismatch,
                 owner = pm.packageOwner(packageName) ?: PackageOwner.USER,
-                reason = apk?.let { conflictReason(packageName, it, keysDiffer = keys != null) }
-                    ?: InstallConflictReason.DIFFERENT_KEY,
+                reason = conflictReason(packageName, apk, keysDiffer = keys != null),
                 keys = keys
             )
         }
@@ -1039,10 +819,6 @@ class InstallViewModel(
 
         // How the system names the app holding the permission or group an install redeclares
         private val OWNED_BY = Regex("""already owned by ([\w.]+)""")
-        private const val UNINSTALL_VERIFY_TIMEOUT_MS = 10_000L
-        private const val UNINSTALL_VERIFY_POLL_MS = 250L
-        private val STOCK_INSTALL_SETTLE_TIMEOUT = 30.seconds
-        private val STOCK_INSTALL_SETTLE_POLL = 1.seconds
 
         // Past this a tap on Install looks ignored
         private val INSTALLERS_READ_WAIT = 300.milliseconds

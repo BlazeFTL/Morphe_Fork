@@ -214,7 +214,7 @@ internal fun Modifier.liquidGlassFill(
     shape: Shape,
     backdrop: GlassBackdrop,
     density: GlassDensity,
-    docked: ScreenEdge?,
+    atTop: Boolean,
     litEdge: Boolean
 ): Modifier {
     val page = MaterialTheme.colorScheme.background
@@ -228,7 +228,7 @@ internal fun Modifier.liquidGlassFill(
         .drawWithCache {
             val margin = ceil(EdgeMargin.toPx())
             val room = IntSize(ceil(size.width + margin * 2).toInt(), ceil(size.height + margin * 2).toInt())
-            val effect = liquidGlassEffect(room, margin, tint, shape, density, blur, docked, litEdge).asComposeRenderEffect()
+            val effect = liquidGlassEffect(room, margin, tint, shape, density, blur, atTop, litEdge).asComposeRenderEffect()
             onDrawBehind {
                 bent.renderEffect = effect
                 bent.record(size = room) {
@@ -254,12 +254,12 @@ private fun CacheDrawScope.liquidGlassEffect(
     shape: Shape,
     density: GlassDensity,
     blur: Dp,
-    docked: ScreenEdge?,
+    atTop: Boolean,
     litEdge: Boolean
 ): RenderEffect {
-    // Glass docked to an edge of the screen runs on past it, so that side is neither bent nor lit
-    val height = if (docked != null) size.height * 2 else size.height
-    val top = if (docked == ScreenEdge.TOP) margin - size.height else margin
+    // Glass at the top of the screen runs on past it, so that side is neither bent nor lit
+    val height = if (atTop) size.height * 2 else size.height
+    val top = if (atTop) margin - size.height else margin
     val corners = (shape.createOutline(size, layoutDirection, this) as? Outline.Rounded)?.roundRect
     val shorterSide = size.minDimension
     val pull = minOf(MagnificationShare, Magnification.toPx() / (shorterSide / 2))
@@ -286,7 +286,7 @@ private fun CacheDrawScope.liquidGlassEffect(
             minOf(TopLight.toPx(), size.height * TopLightShare),
             minOf(BottomLight.toPx(), size.height * BottomLightShare)
         )
-        setFloatUniform("openSides", if (docked != null) 1f else 0f)
+        setFloatUniform("openSides", if (atTop) 1f else 0f)
         setFloatUniform("isDark", if (tint.isDarkBackground()) 1f else 0f)
         setFloatUniform("rim", if (litEdge) 1f else 0f)
         setFloatUniform("saturation", if (density.overControls) 1f else Saturation)

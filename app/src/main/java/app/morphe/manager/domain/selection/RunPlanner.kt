@@ -7,7 +7,6 @@ package app.morphe.manager.domain.selection
 
 import app.morphe.manager.domain.apk.ApkArchitectureResolver
 import app.morphe.manager.domain.apk.ApkFormFactorResolver
-import app.morphe.manager.domain.apk.PM
 import app.morphe.manager.domain.apk.SelectedApp
 import app.morphe.manager.domain.installer.RootInstaller
 import app.morphe.manager.domain.manager.PatchOptionsPreferencesManager
@@ -18,7 +17,6 @@ import app.morphe.manager.domain.repository.SourceMuteRepository
 import app.morphe.manager.domain.repository.withoutMutedSources
 import app.morphe.manager.patcher.patch.PatchBundleInfo
 import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.contributingAt
-import app.morphe.manager.patcher.patch.PatchBundleInfo.Extensions.toPatchSelection
 import app.morphe.manager.patcher.patch.installerTypeFor
 import app.morphe.manager.util.Options
 import app.morphe.manager.util.PatchSelection
@@ -59,6 +57,8 @@ sealed interface RunPlan {
      * @param allBundles Every source the app has patches in, those in [mutedSources] included,
      *   which the screen can offer back.
      * @param leadingBundleUid The source the screen opens on.
+     * @param isFirstRun Whether nothing was picked for the app before, so [patches] are what the
+     *   sources recommend rather than a selection to go back to.
      * @param changes What the sources changed since the selection was saved, see [PatchChanges].
      */
     class Expert(
@@ -67,6 +67,7 @@ sealed interface RunPlan {
         val leadingBundleUid: Int?,
         val patches: PatchSelection,
         val options: Options,
+        val isFirstRun: Boolean,
         val changes: PatchChanges,
         val target: PatchTarget
     ) : RunPlan
@@ -114,11 +115,7 @@ internal fun simpleModeChoice(
     // A patch is applicable if it is universal, see PatchInfo.isUniversal, or names the package
     val withPatches = contributing
         .filter { it.enabled }
-        .map { bundle ->
-            bundle to bundle.patchSequence(allowIncompatible)
-                .filter(target::defaultSelected)
-                .mapTo(mutableSetOf()) { it.name }
-        }
+        .map { bundle -> bundle to target.defaultsOf(bundle, allowIncompatible) }
         .filter { [_, patches] -> patches.isNotEmpty() }
 
     // Third-party sources may ship every patch with use=false, which leaves them to be set up by hand
@@ -128,9 +125,7 @@ internal fun simpleModeChoice(
     // source has nothing for the version. One with no patches at all falls through
     allBundles.find { it.uid == chosenUid }?.let { chosen ->
         val reachesIncompatible = allowIncompatible || chosen.compatible.isEmpty()
-        val patches = chosen.patchSequence(reachesIncompatible)
-            .filter(target::defaultSelected)
-            .mapTo(mutableSetOf()) { it.name }
+        val patches = target.defaultsOf(chosen, reachesIncompatible)
         if (patches.isNotEmpty()) return SimpleChoice.Patches(mapOf(chosen.uid to patches), reachesIncompatible)
     }
 
@@ -149,8 +144,7 @@ class RunPlanner(
     private val patchOptionsPrefs: PatchOptionsPreferencesManager,
     private val savedConfiguration: SavedPatchConfiguration,
     private val prefs: PreferencesManager,
-    private val rootInstaller: RootInstaller,
-    private val pm: PM
+    private val rootInstaller: RootInstaller
 ) {
     suspend fun plan(request: RunRequest): RunPlan {
         val app = request.app
@@ -162,14 +156,14 @@ class RunPlanner(
         // built in unseen
         val target = PatchTarget(
             installerType = installerTypeFor(request.useMount),
-            apkArchitecture = ApkArchitectureResolver.resolve(app, pm),
+            apkArchitecture = ApkArchitectureResolver.resolve(app.file),
             ignoresRules = expertMode && rootInstaller.isDeviceRooted() && prefs.ignoreInstallTargetRules.get()
         )
 
         // Everything this app has patches in, the sources it is kept from included: the expert
         // screen offers those back, so it has to be told what it is hiding
         val availableBundles = patchBundleRepository
-            .scopedBundleInfo(app.packageName, app.version, app.versionCode) { ApkFormFactorResolver.resolve(app, pm) }
+            .scopedBundleInfo(app.packageName, app.version, app.versionCode) { ApkFormFactorResolver.resolve(app.file) }
         if (availableBundles.isEmpty()) return RunPlan.NoPatches
 
         // A source picked by hand answers for the run alone, so the others are held back the way
@@ -203,6 +197,7 @@ class RunPlanner(
         fun expert(
             patches: PatchSelection,
             options: Options,
+            isFirstRun: Boolean,
             changes: PatchChanges = PatchChanges()
         ) = RunPlan.Expert(
             allBundles = availableBundles,
@@ -214,6 +209,7 @@ class RunPlanner(
                 ?.firstOrNull()?.uid,
             patches = target.applyTo(patches, allBundles),
             options = options,
+            isFirstRun = isFirstRun,
             changes = changes,
             target = target
         )
@@ -229,35 +225,29 @@ class RunPlanner(
             ) else emptyMap()
 
             // Nothing saved can stand in for it: a run building a copy saves only once it is over
-            if (picked != null) return expert(heldBackSelections + picked.patches, picked.options)
-
-            val saved = savedConfiguration.selection(
-                configurationKey,
-                contributingBundles,
-                target.installerType,
-                target.apkArchitecture,
-                request.allowIncompatible
-            )
-
-            // No saved selections - use default for the contributing bundles
-            val patches = saved?.patches ?: contributingBundles.toPatchSelection(request.allowIncompatible) { _, patch ->
-                target.defaultSelected(patch)
+            if (picked != null) {
+                return expert(heldBackSelections + picked.patches, picked.options, isFirstRun = false)
             }
+
+            val selection = savedConfiguration.selection(
+                configurationKey, contributingBundles, target, request.allowIncompatible
+            )
 
             // Spans every source, hidden ones included, so offering a hidden one back brings
             // what the user saved for it along
             val options = savedConfiguration.options(configurationKey, availableBundles)
 
             return expert(
-                patches = heldBackSelections + patches,
+                patches = heldBackSelections + selection.patches,
                 options = options,
-                changes = saved?.changes ?: PatchChanges()
+                isFirstRun = selection.isFirstRun,
+                changes = selection.changes
             )
         }
 
         return when (val choice = simpleModeChoice(contributingBundles, allBundles, bundleUid, target, request.allowIncompatible)) {
             // What is saved belongs to expert mode, so the selection opens with nothing picked
-            SimpleChoice.NothingByDefault -> expert(emptyMap(), emptyMap())
+            SimpleChoice.NothingByDefault -> expert(emptyMap(), emptyMap(), isFirstRun = true)
 
             is SimpleChoice.Choose -> RunPlan.ChooseSource(choice.candidates)
 

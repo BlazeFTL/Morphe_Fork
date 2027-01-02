@@ -40,7 +40,7 @@ class NavigatorTest {
     private val appInfo = Screen.InstalledAppInfo("com.example.patched")
 
     private val input = PatcherInput(
-        selectedApp = SelectedApp.Local("com.example", "1.2.3", file = File("/data/base.apk"), temporary = true),
+        selectedApp = SelectedApp("com.example", "1.2.3", file = File("/data/base.apk"), temporary = true),
         selectedPatches = mapOf(0 to setOf("Hide ads", "Theme")),
         options = mapOf(0 to mapOf("Theme" to mapOf("color" to "#000000", "sizes" to listOf(1, 2), "bold" to true, "none" to null))),
         selectedByHand = true,
@@ -286,6 +286,22 @@ class NavigatorTest {
         screens.forEach(navigator::open)
 
         assertOpen(Screen.Home, *screens, on = startedOver(savedState.savedStateProvider().saveState()))
+    }
+
+    @Test
+    fun `the changelog opened for an update expects it until the app is updated`() {
+        val pending = Screen.ManagerChangelog.forUpdate()
+        val installed = Screen.ManagerChangelog(updateFrom = "0.0.1")
+        listOf(installed, pending).forEach(navigator::open)
+
+        val restored = startedOver(savedState.savedStateProvider().saveState())
+
+        assertOpen(Screen.Home, installed, pending, on = restored)
+        assertEquals(
+            listOf(false, true),
+            restored.screens.filterIsInstance<Screen.ManagerChangelog>().map { it.expectsUpdate }
+        )
+        assertFalse(Screen.ManagerChangelog().expectsUpdate)
     }
 
     @Test

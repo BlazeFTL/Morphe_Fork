@@ -10,10 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,67 +29,6 @@ import app.morphe.manager.ui.screen.shared.*
 import com.composables.icons.materialsymbols.MaterialSymbols
 import com.composables.icons.materialsymbols.rounded.*
 import org.koin.compose.koinInject
-
-/**
- * Buttons turning every patch in view on and off, for the source the selection panel is headed
- * with. Each stays where it is and does the same thing, out of reach while there is nothing for it.
- *
- * Turning all on is staged as a run sets it up: the regular patches first, the universal ones on
- * the next tap and after a warning, as enabling every one of them is a common cause of conflicts.
- *
- * @param canEnableMore Whether a patch in view is off and free to be turned on.
- * @param canDisable Whether a patch in view is on and free to be turned off.
- * @param holdsUniversalPatches Whether turning all on leaves the universal patches for the next tap.
- * @param warnOnUniversalAll Whether this tap would turn the universal patches on.
- */
-@Composable
-internal fun BulkSelectActions(
-    canEnableMore: Boolean,
-    canDisable: Boolean,
-    holdsUniversalPatches: Boolean,
-    warnOnUniversalAll: Boolean,
-    onSelectAll: () -> Unit,
-    onDeselectAll: () -> Unit
-) {
-    val messages = koinInject<UserMessages>()
-    val pendingUniversal = stringResource(R.string.expert_mode_enable_all_universal_pending)
-    var showUniversalAllWarning by remember { mutableStateOf(false) }
-
-    val selectAll = {
-        onSelectAll()
-        // Nothing on screen may change with this tap, so it says what the next one does
-        if (holdsUniversalPatches) messages.show(pendingUniversal)
-    }
-
-    TitleAction(
-        icon = MaterialSymbols.Rounded.Remove_done,
-        contentDescription = stringResource(R.string.disable_all),
-        onClick = onDeselectAll,
-        style = TitleActionStyle.Neutral,
-        enabled = canDisable
-    )
-    TitleAction(
-        icon = MaterialSymbols.Rounded.Done_all,
-        contentDescription = stringResource(R.string.enable_all),
-        onClick = { if (warnOnUniversalAll) showUniversalAllWarning = true else selectAll() },
-        style = TitleActionStyle.Neutral,
-        enabled = canEnableMore
-    )
-
-    if (showUniversalAllWarning) {
-        ConfirmDialog(
-            title = stringResource(R.string.expert_mode_universal_all_warning_title),
-            message = stringResource(R.string.expert_mode_universal_all_warning_message),
-            primaryText = stringResource(R.string.enable),
-            isPrimaryDestructive = false,
-            onDismiss = { showUniversalAllWarning = false },
-            onConfirm = {
-                showUniversalAllWarning = false
-                selectAll()
-            }
-        )
-    }
-}
 
 /**
  * A patch its source no longer offers, in the place a [PatchCard] would hold. Its name is all that

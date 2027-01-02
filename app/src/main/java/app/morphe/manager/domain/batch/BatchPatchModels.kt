@@ -7,24 +7,23 @@
 
 package app.morphe.manager.domain.batch
 
-import android.content.pm.PackageInfo
 import android.os.Parcelable
 import app.morphe.manager.data.room.apps.installed.InstalledApp
 import app.morphe.manager.data.room.apps.installed.trackingKey
-import app.morphe.manager.domain.apk.ApkExportData
-import app.morphe.manager.domain.apk.ExportNameFormatter
 import app.morphe.manager.domain.bundles.BundledAppTarget
 import app.morphe.manager.domain.bundles.recommended
 import app.morphe.manager.domain.bundles.targetsFor
 import app.morphe.manager.domain.bundles.versionStatus
-import app.morphe.manager.domain.selection.producesClone
-import app.morphe.manager.patcher.patch.PatchSourceRef
+import app.morphe.manager.domain.selection.PatchedBuild
+import app.morphe.manager.domain.selection.RecordedRun
+import app.morphe.manager.domain.selection.RunSource
 import app.morphe.manager.patcher.patch.PathValidationResult
 import app.morphe.manager.patcher.progress.PatchRunProgress
 import app.morphe.manager.patcher.progress.PatchRunReport
 import app.morphe.manager.util.FileSerializer
 import app.morphe.manager.util.Options
 import app.morphe.manager.util.PatchSelection
+import app.morphe.manager.util.UNSPECIFIED_VERSION
 import app.morphe.patcher.patch.FormFactor
 import kotlinx.parcelize.Parcelize
 import kotlinx.serialization.Serializable
@@ -86,12 +85,19 @@ sealed interface BatchApkSource {
         val isSplit get() = splitPaths.isNotEmpty()
     }
 
-    /** APK the user attached manually on the preflight screen. */
+    /**
+     * APK the user attached manually on the preflight screen, as a copy the queue deletes.
+     *
+     * @param packageName The app the file is of, which may not be the one it was attached to.
+     * @param certificates Certificate fingerprints of the file, null where they were not read.
+     */
     @Serializable
     data class UserFile(
         val file: File,
         override val version: String,
-        override val versionCode: Long?
+        override val versionCode: Long?,
+        val packageName: String? = null,
+        val certificates: Set<String>? = null
     ) : BatchApkSource
 }
 
@@ -106,8 +112,20 @@ enum class BatchItemState {
     /** No saved original and no usable installed APK, the user has to attach a file. */
     NEEDS_APK,
 
+    /** A source the patches come from was built for a newer patcher than this app has. */
+    OUTDATED_MANAGER,
+
     /** The source version is not covered by any enabled bundle. */
     VERSION_MISMATCH,
+
+    /** The APK has native code for other devices only, so what is built from it does not install here. */
+    FOREIGN_ABI,
+
+    /** The APK needs a newer Android than the device has. */
+    NEWER_ANDROID,
+
+    /** The attached APK is split, where the bundles want a full one. */
+    SPLIT_ARCHIVE,
 
     /** The attached APK is not signed with a certificate the bundles declare for this app. */
     UNVERIFIED_SIGNATURE,
@@ -129,65 +147,23 @@ enum class BatchItemState {
     /** True when the item can be handed to the patcher as is. */
     val isRunnable get() = this == READY
 
+    /** True when the user is to accept the APK itself before anything else of the item is resolved. */
+    val questionsApk get() = when (this) {
+        FOREIGN_ABI, NEWER_ANDROID, SPLIT_ARCHIVE, UNVERIFIED_SIGNATURE -> true
+        else -> false
+    }
+
     /** True when the item is blocked by something the user can fix on the preflight screen. */
     val needsAttention get() = when (this) {
-        NEEDS_APK, VERSION_MISMATCH, UNVERIFIED_SIGNATURE, NO_PATCHES, NO_SELECTION -> true
-        else -> false
+        NEEDS_APK, OUTDATED_MANAGER, VERSION_MISMATCH, NO_PATCHES, NO_SELECTION -> true
+        else -> questionsApk
     }
 
     val isTerminal get() = this == SUCCEEDED || this == FAILED || this == CANCELLED
 }
 
-/**
- * The patched APK a successful run kept, with what it is named by once it leaves the manager:
- * the same name the single-app flow gives a build, see [app.morphe.manager.domain.apk.exportData].
- *
- * @param kept whether a copy outlives the run in the patched APK list, rather than only the
- * workspace file the next run drops.
- * @param packageInfo The APK as the run built it, which shows the name and icon a patch gave it.
- *   Null where the APK could not be read.
- */
-@Serializable
-data class PatchedBuild(
-    val file: File,
-    val exportData: ApkExportData,
-    val kept: Boolean,
-    @Transient val packageInfo: PackageInfo? = null
-) {
-    val exportFileName get() = ExportNameFormatter.format(exportData)
-}
-
 /** What happened when the patched APK was handed to the installer. */
 enum class BatchInstallOutcome { INSTALLED, FAILED }
-
-/**
- * A patch source contributing to one queued app, kept for the run scope and for display.
- *
- * @param patchNames Every patch the source offered at plan time, written back as the seen
- *   snapshot after a successful run so the next plan can tell a genuinely new patch from one
- *   the user deselected.
- * @param renamingPatchNames Those of [patchNames] that build the app under a package name of
- *   their own, which is what a run needs to know to tell a copy of the app from the app itself.
- * @param leftOutPatchNames Those of [patchNames] the plan does not select on its own, see
- *   [app.morphe.manager.patcher.patch.PatchBundleInfo.Scoped.patchesLeftOut].
- * @param otherVersionPatchNames Those of [patchNames] the preflight screen warns about once
- *   selected and offers to deselect, see
- *   [app.morphe.manager.patcher.patch.PatchBundleInfo.Scoped.patchesForOtherVersions]. The ones the
- *   install target requires are not among them.
- * @param otherBuildPatchNames Patches the source has for other builds of the app, see
- *   [app.morphe.manager.patcher.patch.PatchBundleInfo.Scoped.otherBuildPatches].
- */
-@Serializable
-data class BatchBundleRef(
-    val uid: Int,
-    val name: String,
-    val version: String?,
-    val patchNames: Set<String>,
-    val renamingPatchNames: Set<String>,
-    val leftOutPatchNames: Set<String> = emptySet(),
-    val otherVersionPatchNames: Set<String> = emptySet(),
-    val otherBuildPatchNames: Set<String> = emptySet()
-)
 
 /**
  * A single app queued for patching, carrying everything the patcher needs so the run
@@ -199,13 +175,19 @@ data class BatchBundleRef(
  *
  * @param bundles Every enabled source that contributes patches to this app. An app covered by
  *   more than one source is patched with all of them at once, exactly like the single-app flow.
+ * @param otherVersionPatches Patches of [bundles] to warn about once selected and offer to
+ *   deselect, see [app.morphe.manager.patcher.patch.PatchBundleInfo.Scoped.patchesForOtherVersions].
+ *   The ones the install target requires are not among them.
  * @param useMount Whether the app is patched to be mounted over its stock install with root. It is
  *   the install target the patches declare their availability against, so it shapes the selection.
- * @param forceVersionMismatch Set when the user chose to patch despite an unsupported version.
- * @param forceUnverifiedSignature Set when the user chose to patch an APK whose signing certificate
- *   none of the bundles vouch for. Carried along so re-resolving the item does not ask again.
+ * @param message What [state] leaves open: the package of an APK of another app, the ABIs of one for
+ *   other devices, the Android version one needs, or why the run failed.
+ * @param accepted The states the user chose to patch the app despite. Carried along so re-resolving
+ *   the item does not ask again.
  * @param brokenSignature Set with [BatchItemState.UNVERIFIED_SIGNATURE] when no signature of the
  *   APK verifies at all, which points at a damaged file rather than another signer.
+ * @param patchesMissingOptions Patches with a required option left empty, which patching the app stops
+ *   at. Of the ones selected when it was last set up, see [patchesToFillIn].
  * @param unreadableOptionPaths Path options planning left out because nothing can be read at
  *   them anymore. The app is still patched without them, so one queued app cannot hold up the run.
  * @param restoreState State to return to when the user un-excludes the item.
@@ -227,7 +209,8 @@ data class BatchPatchItem(
      * a selection can be edited in simple mode, whose own [options] stay on its preference screen.
      */
     val selectedByHand: Boolean = false,
-    val bundles: List<BatchBundleRef>,
+    val bundles: List<RunSource>,
+    @Transient val otherVersionPatches: PatchSelection = emptyMap(),
     val state: BatchItemState,
     val useMount: Boolean = false,
     val message: String? = null,
@@ -245,13 +228,13 @@ data class BatchPatchItem(
     @Transient val apkBuild: FormFactor? = null,
     /** The supported version the user turned down, see [versionStatus]. */
     val ignoredVersion: String? = null,
-    val forceVersionMismatch: Boolean = false,
-    val forceUnverifiedSignature: Boolean = false,
+    val accepted: Set<BatchItemState> = emptySet(),
     val brokenSignature: Boolean = false,
     /** The one source simple mode was told to patch this app from, null to use every source. */
     val chosenBundleUid: Int? = null,
     /** True once the user edited the patches by hand, which resolving the app again would lose. */
     @Transient val selectionEdited: Boolean = false,
+    @Transient val patchesMissingOptions: PatchSelection = emptyMap(),
     @Transient val unreadableOptionPaths: List<PathValidationResult> = emptyList(),
     val restoreState: BatchItemState? = null,
     val patchedBuild: PatchedBuild? = null,
@@ -272,19 +255,34 @@ data class BatchPatchItem(
 
     val patchCount get() = selection.values.sumOf { it.size }
 
+    /** Whether the user took an unsupported version, which brings in the patches made for others. */
+    val forceVersionMismatch get() = BatchItemState.VERSION_MISMATCH in accepted
+
+    /** Whether [source] is still to be accepted, which leaves no patches to choose from yet. */
+    val isApkInQuestion get() = (restoreState ?: state).questionsApk
+
+    /** Whether the app is stopped by the APK it was given, rather than by having none. */
+    val hasWrongApk get() = when (restoreState ?: state) {
+        BatchItemState.VERSION_MISMATCH -> true
+        // Names the other app the APK turned out to be of
+        BatchItemState.NEEDS_APK -> message != null
+        else -> isApkInQuestion
+    }
+
     /** How many patches of [selection] are made for other versions of the app than [source]. */
     val otherVersionPatchCount
-        get() = bundles.sumOf { bundle ->
-            selection[bundle.uid].orEmpty().count { it in bundle.otherVersionPatchNames }
+        get() = selection.entries.sumOf { [bundleUid, names] ->
+            names.count { it in otherVersionPatches[bundleUid].orEmpty() }
         }
 
     /** [selection] without the patches [otherVersionPatchCount] counts. */
-    fun selectionForVersion(): PatchSelection {
-        val otherVersions = bundles.associate { it.uid to it.otherVersionPatchNames }
-        return selection
-            .mapValues { [bundleUid, names] -> names - otherVersions[bundleUid].orEmpty() }
-            .filterValues { it.isNotEmpty() }
-    }
+    fun selectionForVersion(): PatchSelection = selection
+        .mapValues { [bundleUid, names] -> names - otherVersionPatches[bundleUid].orEmpty() }
+        .filterValues { it.isNotEmpty() }
+
+    /** The names of the patches still selected that need an option filled in. */
+    val patchesToFillIn: List<String>
+        get() = selection.flatMap { [bundleUid, names] -> names intersect patchesMissingOptions[bundleUid].orEmpty() }
 
     /**
      * The sources the app is patched from: those [selection] takes patches from, or while nothing
@@ -314,20 +312,37 @@ data class BatchPatchItem(
     val warnings get() = report?.warnings?.takeIf { state == BatchItemState.SUCCEEDED }.orEmpty()
     val version get() = source?.version
 
-    /**
-     * The sources [selection] takes patches from. [bundles] also lists those the user took nothing
-     * from, which the app is not patched from and nothing should name as if it were.
-     */
-    val patchSources: List<PatchSourceRef>
-        get() = bundles.filter { it.uid in selection.keys }.map { PatchSourceRef(it.name, it.version) }
+    /** What the run of this item is recorded as. */
+    val run: RecordedRun
+        get() = RecordedRun(
+            packageName = packageName,
+            appName = appName,
+            version = version ?: UNSPECIFIED_VERSION,
+            selection = selection,
+            options = options,
+            selectedByHand = selectedByHand,
+            sources = bundles,
+            useMount = useMount
+        )
 
     /**
-     * State of this item with a selection picked by hand, over the [resolved] one: nothing picked
-     * leaves anything to run, and anything picked runs even where the defaults had nothing.
+     * The source that waits for a newer version of this app before anything is patched from it: one
+     * [selection] takes patches from, or any while nothing is picked yet. Null where none does.
+     */
+    val outdatedFor: RunSource?
+        get() = bundles.firstOrNull { it.missingPatcher != null && (selection.isEmpty() || it.uid in selection.keys) }
+
+    /**
+     * State of this item with its [selection] as it is, over the [resolved] one: an empty
+     * selection cannot run, while anything picked runs even where the defaults had no patches.
      */
     fun stateForSelection(resolved: BatchItemState) = when {
         patchCount == 0 -> BatchItemState.NO_SELECTION
-        resolved == BatchItemState.NO_PATCHES || resolved == BatchItemState.NO_SELECTION -> BatchItemState.READY
+        // Said first, as the version and the APK are settled for nothing until the app is updated
+        outdatedFor != null -> BatchItemState.OUTDATED_MANAGER
+        resolved == BatchItemState.NO_PATCHES ||
+                resolved == BatchItemState.NO_SELECTION ||
+                resolved == BatchItemState.OUTDATED_MANAGER -> BatchItemState.READY
         else -> resolved
     }
 
@@ -335,19 +350,6 @@ data class BatchPatchItem(
     fun excluded() = copy(state = BatchItemState.EXCLUDED, restoreState = state)
 
     fun included() = copy(state = restoreState ?: BatchItemState.READY, restoreState = null)
-
-    /**
-     * Whether patching this item under [resultPackageName] produced a copy of the app rather
-     * than the install the app itself has.
-     */
-    fun producesCloneAs(resultPackageName: String) = producesClone(
-        originalPackageName = packageName,
-        resultPackageName = resultPackageName,
-        selection = selection,
-        declaresPackageName = { bundleUid, patchName ->
-            bundles.any { it.uid == bundleUid && patchName in it.renamingPatchNames }
-        }
-    )
 }
 
 /** What the queue does with each APK once patching succeeds. */

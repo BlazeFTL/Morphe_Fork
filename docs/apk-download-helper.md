@@ -22,9 +22,10 @@ helper is installed but none is trusted, **Review helpers** on that page leads t
 With a trusted helper, the list also shows these switches:
 
 - **Open helper right away** - skips the download instructions and opens the helper. Morphe
-  still asks when several helpers are trusted, or when it cannot verify the signature.
+  still asks when several helpers are trusted, or when it cannot verify the signature. After a
+  warning about an APK the download page stays open, so you can choose the website instead.
 - **Download APKs automatically in batch** - **Start** first has the helper fetch every APK that
-  is missing or older than the newest version the patches support, see
+  is missing, built for another device, or older than the newest version the patches support, see
   [Patching several apps at once](batch-patching.md). **Stop downloads** ends that early.
 - **Download unverified APKs automatically** - does so for APKs whose signature Morphe cannot
   check as well. Shown while the previous switch is on.

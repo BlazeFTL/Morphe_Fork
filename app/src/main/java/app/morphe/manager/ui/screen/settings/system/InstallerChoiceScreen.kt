@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.morphe.manager.R
@@ -24,14 +25,16 @@ import com.composables.icons.materialsymbols.rounded.Install_mobile
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * Page picking the installer the install of [packageName] goes through, which leaves the default one as it is.
+ * Page picking the installer [packageName] is installed through, which leaves the default one as it is.
  *
+ * @param installs How many apps it goes for. With more than one the page is about all of them.
  * @param onInstall Told the installer to go on with the install through.
  * @param onOpenShizukuStatus Opens what stands between Shizuku and an install.
  */
 @Composable
 fun InstallerChoiceScreen(
     packageName: String,
+    installs: Int,
     onInstall: (InstallerManager.Token) -> Unit,
     onOpenShizukuStatus: () -> Unit,
     onBack: () -> Unit,
@@ -41,10 +44,13 @@ fun InstallerChoiceScreen(
 
     HeroScaffold(
         title = stringResource(R.string.installer_title),
-        subject = rememberAppName(packageName),
-        subjectPackage = packageName,
+        subject = if (installs > 1) {
+            pluralStringResource(R.plurals.home_category_app_count, installs, installs.toString())
+        } else {
+            rememberAppName(packageName)
+        },
         onBack = onBack,
-        accentColor = rememberAppColor(packageName),
+        accentColor = rememberAppColor(packageName.takeIf { installs <= 1 }),
         loading = state == null,
         footer = {
             AppButton(

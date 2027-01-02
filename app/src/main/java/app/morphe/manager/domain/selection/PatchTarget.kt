@@ -25,6 +25,17 @@ data class PatchTarget(
 ) {
     fun defaultSelected(patch: PatchInfo) = patch.defaultSelected(installerType, apkArchitecture)
 
+    /**
+     * The patches of [bundle] a run starts with by default, those for other versions of the app among
+     * them where it is to [allowIncompatible].
+     */
+    fun defaultsOf(bundle: PatchBundleInfo.Scoped, allowIncompatible: Boolean): Set<String> =
+        bundle.patchSequence(allowIncompatible).filter(::defaultSelected).mapTo(mutableSetOf()) { it.name }
+
+    /** [defaultsOf] each of [bundles], those with none left out. */
+    fun defaultsOf(bundles: List<PatchBundleInfo.Scoped>, allowIncompatible: Boolean): PatchSelection =
+        bundles.associate { it.uid to defaultsOf(it, allowIncompatible) }.filterValues { it.isNotEmpty() }
+
     /** Lock state of [patch], which a REQUIRED patch only reaches while the run is [singleBundle]. */
     fun lockState(patch: PatchInfo, singleBundle: Boolean) =
         if (ignoresRules) PatchLockState.None else patch.lockState(installerType, apkArchitecture, singleBundle)

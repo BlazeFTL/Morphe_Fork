@@ -26,13 +26,22 @@ body:
       label: Version of Morphe (Manager) and the app you are patching
     validations:
       required: true
-  - type: textarea
+  - type: upload
+    id: log-file
     attributes:
-      label: Morphe logs
-      description: Export logs `Settings > System > About > Export debug logs` (attach file if log is very large)
+      label: Morphe log file
+      description: Export logs `Settings > Help & info > Export debug logs` and attach the file here, or paste them below
+    validations:
+      required: false
+      accept: ".txt,.log,.zip"
+  - type: textarea
+    id: log-text
+    attributes:
+      label: Morphe logs as text
+      description: Only if you did not attach a file
       render: shell
     validations:
-      required: true
+      required: false
   - type: checkboxes
     id: acknowledgements
     attributes:
