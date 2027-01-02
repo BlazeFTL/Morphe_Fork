@@ -192,6 +192,7 @@ private fun VersionCard(
     onPillsFound: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
+    val copyToClipboard = rememberCopyToClipboard(stringResource(R.string.home_version_copied))
     val currentOnPillsFound by rememberUpdatedState(onPillsFound)
     var versionTaps by remember { mutableIntStateOf(0) }
 
@@ -249,11 +250,23 @@ private fun VersionCard(
                 }
             }
 
-            Text(
-                text = BuildConfig.VERSION_NAME.isolateLtr(),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall)
+            ) {
+                Text(
+                    text = BuildConfig.VERSION_NAME.isolateLtr(),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                TooltipIconButton(
+                    onClick = { copyToClipboard(BuildConfig.VERSION_NAME) },
+                    icon = MaterialSymbols.Rounded.Content_copy,
+                    contentDescription = stringResource(R.string.home_version_copy),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
 
             // Nothing stands here before a check or after one that failed: neither says the
             // manager is up to date
