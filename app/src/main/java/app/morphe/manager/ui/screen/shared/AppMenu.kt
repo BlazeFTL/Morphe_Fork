@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +44,8 @@ import com.composables.icons.materialsymbols.rounded.*
 private val MenuItemInset = Defaults.SpaceSmall
 private val MenuShape = RoundedCornerShape(Defaults.CornerLarge)
 private val MenuItemShape = RoundedCornerShape(Defaults.CornerLarge - MenuItemInset)
+// Material leaves out the vertical room, which an entry breaking into lines at a large font needs
+private val MenuItemPadding = PaddingValues(horizontal = Defaults.SpaceMedium, vertical = Defaults.SpaceSmall)
 internal val MenuShadowElevation = 6.dp
 
 /** Card color of the app's surfaces, which a menu takes so it reads as one of them. */
@@ -161,6 +164,7 @@ fun AppDropdownMenuItem(
             { Icon(MaterialSymbols.Rounded.Check, contentDescription = null) }
         } else null,
         enabled = enabled,
+        contentPadding = MenuItemPadding,
         interactionSource = interactionSource,
         colors = MenuDefaults.itemColors(
             textColor = contentColor,
