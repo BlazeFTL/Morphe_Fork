@@ -36,6 +36,7 @@ import app.morphe.manager.ui.model.InstallState
 import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.UnavailableInstallerAnswer
 import app.morphe.manager.ui.model.installConflictReason
+import app.morphe.manager.ui.model.installFailureText
 import app.morphe.manager.util.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -380,8 +381,7 @@ class InstallViewModel(
             is InstallResult.Conflict -> conflictReported(run, packageName, result.message)
             is InstallResult.Failure -> when {
                 result.message.isSignatureRejection() -> conflictReported(run, packageName, result.message)
-                plan.token.usesShizuku -> InstallState.Error(formatShizukuInstallError(result.message))
-                else -> installFailed(result.message)
+                else -> installFailed(result.message, throughShizuku = plan.token.usesShizuku)
             }
             is InstallResult.Unconfirmed ->
                 InstallState.Error(app.getString(R.string.installer_external_timeout, result.installerLabel))
@@ -687,41 +687,8 @@ class InstallViewModel(
         return InstallState.Installed(packageName)
     }
 
-    private fun installFailed(reason: String?) = InstallState.Error(
-        app.getString(R.string.install_app_fail, reason ?: app.getString(R.string.patcher_unknown_error))
-    )
-
-    private fun formatShizukuInstallError(message: String?): String {
-        val raw = message?.takeIf { it.isNotBlank() }
-        val lower = raw.orEmpty().lowercase()
-        val summary = when {
-            "permission" in lower || "denied" in lower ->
-                app.getString(R.string.installer_shizuku_error_permission)
-            "timed out" in lower || "timeout" in lower ->
-                app.getString(R.string.installer_shizuku_error_timeout)
-            "downgrade" in lower ->
-                app.getString(R.string.installer_shizuku_error_downgrade)
-            "update_incompatible" in lower ||
-                    "signatures do not match" in lower ||
-                    "signature" in lower ->
-                app.getString(R.string.installer_shizuku_error_signature)
-            "invalid_apk" in lower ||
-                    "parse_error" in lower ||
-                    "failed to parse" in lower ->
-                app.getString(R.string.installer_shizuku_error_invalid_apk)
-            "user_restricted" in lower ||
-                    "failed_user" in lower ||
-                    "profile" in lower ->
-                app.getString(R.string.installer_shizuku_error_user_profile)
-            else -> raw ?: app.getString(R.string.patcher_unknown_error)
-        }
-
-        return if (raw != null && raw != summary) {
-            app.getString(R.string.installer_shizuku_install_fail_with_details, summary, raw)
-        } else {
-            app.getString(R.string.installer_shizuku_install_fail, summary)
-        }
-    }
+    private fun installFailed(reason: String?, throughShizuku: Boolean = false) =
+        InstallState.Error(app.resources.installFailureText(reason, throughShizuku))
 
     /**
      * What keeps the APK of [run], described by [packageInfo], from being installed, as far as it shows

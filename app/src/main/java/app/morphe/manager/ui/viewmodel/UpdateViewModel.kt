@@ -35,6 +35,7 @@ import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.notification.reportingFailure
 import app.morphe.manager.service.ForegroundWork
 import app.morphe.manager.ui.model.UpdateDownload
+import app.morphe.manager.ui.model.installFailureText
 import app.morphe.manager.util.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.SharingStarted
@@ -293,6 +294,12 @@ class UpdateViewModel(
         if (!isScreenShown) messages.show(message)
     }
 
+    /** [failInstall] with what the installer turned the update down for. */
+    private fun failInstallFor(reason: String?) {
+        val message = app.resources.installFailureText(reason)
+        failInstall(message, userMessage = message)
+    }
+
     private suspend fun handleInstallResult(result: InstallResult, apk: File) {
         // Asked only once Android refused, as a device with its signature check turned off installs it
         val keys = if (result is InstallResult.Conflict || result is InstallResult.Failure) {
@@ -316,8 +323,8 @@ class UpdateViewModel(
                 state = State.SUCCESS
                 showOutsideScreen(app.getString(R.string.install_app_success))
             }
-            is InstallResult.Conflict -> failInstall(result.message ?: app.getString(R.string.installer_hint_generic))
-            is InstallResult.Failure -> failInstall(result.message ?: app.getString(R.string.patcher_unknown_error))
+            is InstallResult.Conflict -> failInstallFor(result.message)
+            is InstallResult.Failure -> failInstallFor(result.message)
             is InstallResult.Unconfirmed -> {
                 val timedOut = app.getString(R.string.installer_external_timeout, result.installerLabel)
                 failInstall(timedOut, userMessage = timedOut)

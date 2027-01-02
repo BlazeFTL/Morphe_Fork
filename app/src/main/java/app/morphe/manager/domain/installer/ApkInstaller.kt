@@ -97,6 +97,7 @@ class ApkInstaller(
         InstallResult.Success
     } catch (e: Exception) {
         if (e is CancellationException) throw e
+        Log.w(TAG, "Root install failed", e)
         InstallResult.Failure(e.simpleMessage())
     }
 

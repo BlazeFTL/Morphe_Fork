@@ -868,6 +868,9 @@ Uninstalling will permanently erase all app data"</string>
     <!-- Shown when the install itself went well, but Morphe failed to save its own record of the app. -->
     <string name="install_app_not_recorded">The app is installed, but Morphe could not add it to your patched apps</string>
     <string name="install_app_fail">Failed to install app: %s</string>
+    <string name="install_app_fail_with_details">"Failed to install app: %1$s
+
+Details: %2$s"</string>
     <string name="install_ignore_signature">Install anyway</string>
     <string name="install_ignore_signature_description">Keeps the app data, but only works if a root module disables the signature verification of Android</string>
     <string name="uninstall_app_fail">Failed to uninstall app: %s</string>
@@ -1335,6 +1338,13 @@ Details: %2$s"</string>
     <string name="installer_shizuku_error_signature">Android blocked this because the installed app has a different signature</string>
     <string name="installer_shizuku_error_invalid_apk">Android could not read this APK</string>
     <string name="installer_shizuku_error_user_profile">The system blocked this install. On Xiaomi and similar devices, turn on "Install via USB" in developer options. On a work profile, installs can be restricted by policy</string>
+    <string name="installer_error_storage">There is not enough free storage</string>
+    <string name="installer_error_newer_android">The app needs a newer version of Android</string>
+    <string name="installer_error_outdated_target">The app was made for an Android version too old for this device</string>
+    <string name="installer_error_architecture">The app was built for a different processor architecture</string>
+    <string name="installer_error_missing_library">The app needs a system library this device does not have</string>
+    <string name="installer_error_verification">The app was blocked by a security check such as Play Protect</string>
+    <string name="installer_error_restricted">Installing apps is restricted for this user or by device policy</string>
     <!-- Settings - System Tab - Performance Section -->
     <string name="settings_system_battery_optimization">Battery optimization</string>
     <string name="settings_system_battery_optimization_description">Keeps the patcher running when the app is minimized</string>
