@@ -404,7 +404,7 @@ private fun SelectionList(
                                 onOpen(SavedSelection.Source(packageName, app.displayName, bundleUid))
                             },
                             onCopyFromBundle = { sourceName ->
-                                onOpenCopyFromBundle(CopyTarget(packageName, app.displayName, bundleUid, sourceName))
+                                onOpenCopyFromBundle(app.copyTarget(bundleUid, sourceName))
                             },
                             onImport = onImport,
                             segment = ListSegment.of(index + 1, rows),

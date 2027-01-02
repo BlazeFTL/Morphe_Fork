@@ -115,6 +115,13 @@ class InstalledAppRepository(
 
     suspend fun get(packageName: String) = dao.get(packageName)
 
+    /**
+     * The app that what is saved under [configurationKey] patches: the one a clone is made of, as
+     * sources know the clone by no name of its own, else the key itself.
+     */
+    suspend fun patchedAppOf(configurationKey: String): String =
+        get(configurationKey)?.originalPackageName ?: configurationKey
+
     fun getAsFlow(packageName: String): Flow<InstalledApp?> =
         dao.getAsFlow(packageName).distinctUntilChanged()
 

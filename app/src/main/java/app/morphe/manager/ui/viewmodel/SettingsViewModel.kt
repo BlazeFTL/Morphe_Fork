@@ -24,12 +24,14 @@ import app.morphe.manager.domain.manager.AutoUpdates
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.manager.RootPatchMode
 import app.morphe.manager.domain.manager.ScheduleInterval
+import app.morphe.manager.domain.repository.InstalledAppRepository
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.repository.PatchOptionsRepository
 import app.morphe.manager.domain.repository.PatchSelectionRepository
 import app.morphe.manager.domain.repository.SelectionSetRepository
 import app.morphe.manager.domain.repository.SelectionSetSummary
 import app.morphe.manager.domain.repository.displayedOptionValues
+import app.morphe.manager.domain.selection.CopyTarget
 import app.morphe.manager.domain.selection.SelectionCopy
 import app.morphe.manager.patcher.runtime.jvm.JvmInstallation
 import app.morphe.manager.network.api.AccessTokens
@@ -54,15 +56,28 @@ import java.util.Locale
 /**
  * An app with saved patch selections or sets: its name as resolved for display, where that came
  * from, how many patches each source it has a selection from holds, by source uid, and its sets.
+ *
+ * @param packageName What its selections are saved under.
+ * @param patchedApp The app its patches are made for, another one only where this is a clone.
  */
 @Immutable
 data class SelectionApp(
     val packageName: String,
+    val patchedApp: String,
     val displayName: String,
     val dataSource: AppDataSource,
     val bundles: Map<Int, Int>,
     val sets: List<SelectionSetSummary>
-)
+) {
+    /** What it takes from the source [bundleUid], for another selection to be copied into. */
+    fun copyTarget(bundleUid: Int, sourceName: String) = CopyTarget(
+        packageName = patchedApp,
+        appName = displayName,
+        bundleUid = bundleUid,
+        sourceName = sourceName,
+        configurationKey = packageName
+    )
+}
 
 /** An installed APK download helper as the trust list shows it. Trust is per app, not per activity. */
 @Immutable
@@ -82,6 +97,7 @@ class SettingsViewModel(
     private val setRepository: SelectionSetRepository,
     private val optionsRepository: PatchOptionsRepository,
     private val patchBundleRepository: PatchBundleRepository,
+    private val installedAppRepository: InstalledAppRepository,
     private val appDataResolver: AppDataResolver,
     private val pm: PM,
     tokens: AccessTokens,
@@ -334,6 +350,7 @@ class SettingsViewModel(
                             val data = appDataResolver.resolveAppData(packageName)
                             SelectionApp(
                                 packageName = packageName,
+                                patchedApp = installedAppRepository.patchedAppOf(packageName),
                                 displayName = data.displayName,
                                 dataSource = data.source,
                                 bundles = summary[packageName].orEmpty(),
@@ -434,7 +451,7 @@ class SettingsViewModel(
         if (keys.isEmpty()) return null
         val selected = patchList.toSet()
         val snapshot = patchBundleRepository.awaitSnapshot()
-        val patchInfos = snapshot.patchesFor(packageName, bundleUid)
+        val patchInfos = snapshot.patchesFor(installedAppRepository.patchedAppOf(packageName), bundleUid)
         val source = snapshot.sources.find { it.uid == bundleUid }
         return SourcePatchEntries(
             uid = bundleUid,
