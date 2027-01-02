@@ -10,6 +10,7 @@ import android.util.Log
 import app.morphe.manager.data.platform.Filesystem
 import app.morphe.manager.data.room.AppDatabase
 import app.morphe.manager.data.room.apps.original.OriginalApk
+import app.morphe.manager.domain.apk.ApkArchitectureResolver
 import app.morphe.manager.domain.apk.ApkFileStamp
 import app.morphe.manager.domain.apk.ApkIdentity
 import app.morphe.manager.domain.apk.PM
@@ -167,7 +168,8 @@ class OriginalApkRepository(
     private fun ApkIdentity?.declaredVersion(): String? = this?.versionName?.takeUnless { it.isBlank() }
 
     /**
-     * Whether the saved original of [packageName] already stands for [file] of [version]. A split
+     * Whether the saved original of [packageName] already stands for [file] of [version]. One built
+     * for another architecture does not, unless it runs on this device and [file] does not. A split
      * archive still replaces a merged APK, which a mount cannot restore the stock app from, and a
      * signed APK replaces one saved without its signing block.
      */
@@ -176,6 +178,10 @@ class OriginalApkRepository(
             ?.let { File(it.filePath) }
             ?: return@withContext false
         when {
+            ApkArchitectureResolver.resolve(saved) != ApkArchitectureResolver.resolve(file) ->
+                ApkArchitectureResolver.abisForeignToDevice(saved).isEmpty() &&
+                    ApkArchitectureResolver.abisForeignToDevice(file).isNotEmpty()
+
             SplitArchive.isSplitArchive(saved) -> true
             SplitArchive.isSplitArchive(file) -> false
             else -> NativeLibs.hasSigningBlock(saved) || !NativeLibs.hasSigningBlock(file)
