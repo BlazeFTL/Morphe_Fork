@@ -56,7 +56,6 @@ import app.morphe.manager.ui.model.createApkDownloadHelperRequest
 import app.morphe.manager.ui.model.helperSignatureCheckAvailable
 import app.morphe.manager.ui.model.message
 import app.morphe.manager.ui.model.navigation.Screen
-import app.morphe.manager.util.*
 import app.morphe.patcher.patch.compareVersions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -117,7 +116,7 @@ class BatchPatcherViewModel(
     val postPatchPrompts = PostPatchPrompts(prefs, updateDelivery, viewModelScope)
 
     /**
-     * Whether the queue is the one this screen was opened for, which one the system brought back keeps.
+     * Whether the queue is the one this screen was opened for, kept when the system restores the screen.
      * Until then it may still be that of an earlier screen.
      */
     var isPlanned by savedState.saveable { mutableStateOf(false) }
@@ -215,7 +214,7 @@ class BatchPatcherViewModel(
     /** Opens [step] in place of those the app went through so far. */
     private fun advanceTo(step: Screen.RunStep) = steps.advanceTo(step, origin = queue)
 
-    /** Lets go of the app being set up, once it is or the user has gone back to the queue. */
+    /** Ends the setup of an app, once it is done or the user has gone back to the queue. */
     private fun endSetup() {
         setUpItem = null
         sourceQuestion = null
@@ -293,7 +292,8 @@ class BatchPatcherViewModel(
         val version = choice.requestedVersion
         val target = searchTarget(item, version, choice.compatibleVersions)
         apkChoice = choice.copy(downloadUrl = downloadUrlResolver.apiSearchUrl(item.packageName, version, target))
-        steps.open(Screen.ApkDownload(queue))
+        // A helper starting on its own could keep bringing the same wrong APK
+        steps.open(Screen.ApkDownload(queue, opensHelper = !item.hasWrongApk))
 
         downloadRedirectJob?.cancel()
         downloadRedirectJob = viewModelScope.launch {

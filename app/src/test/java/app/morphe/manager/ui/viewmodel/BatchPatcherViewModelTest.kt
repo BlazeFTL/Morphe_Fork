@@ -190,6 +190,33 @@ class BatchPatcherViewModelTest {
     }
 
     @Test
+    fun `a helper waits for the user once it brought a wrong APK`() {
+        runBlocking { sources.addSource(bundleOf(FirstPatches::class)) }
+        viewModel
+        awaitItem(BatchItemState.NEEDS_APK)
+
+        fun openDownload() {
+            viewModel.beginApkChoice(item)
+            assertComesTo(Screen.ApkSource(queue))
+            viewModel.openDownload()
+        }
+
+        openDownload()
+        assertComesTo(Screen.ApkDownload(queue, opensHelper = true))
+        viewModel.useApk(Uri.fromFile(file("other.apk", apkOf("com.example.other", "1.0.0"))))
+        runMain(10.seconds) { item.message != null && navigator.screens.last() == queue }
+
+        openDownload()
+        assertComesTo(Screen.ApkDownload(queue, opensHelper = false))
+        viewModel.useApk(Uri.fromFile(file("app.apk", apkOf(PATCHED_APP, PATCHED_APP_VERSION, "armeabi-v7a"))))
+        awaitItem(BatchItemState.FOREIGN_ABI)
+        assertComesTo(queue)
+
+        openDownload()
+        assertComesTo(Screen.ApkDownload(queue, opensHelper = false))
+    }
+
+    @Test
     fun `a mount alone is handed the APK the user gave, to restore the stock app from`() {
         fun stockApk(source: BatchApkSource, useMount: Boolean) =
             viewModel.installRequests(patched(source, useMount)).values.single().stockApk

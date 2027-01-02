@@ -261,6 +261,14 @@ data class BatchPatchItem(
     /** Whether [source] is still to be accepted, which leaves no patches to choose from yet. */
     val isApkInQuestion get() = (restoreState ?: state).questionsApk
 
+    /** Whether the app is stopped by the APK it was given, rather than by having none. */
+    val hasWrongApk get() = when (restoreState ?: state) {
+        BatchItemState.VERSION_MISMATCH -> true
+        // Names the other app the APK turned out to be of
+        BatchItemState.NEEDS_APK -> message != null
+        else -> isApkInQuestion
+    }
+
     /** How many patches of [selection] are made for other versions of the app than [source]. */
     val otherVersionPatchCount
         get() = selection.entries.sumOf { [bundleUid, names] ->
@@ -325,8 +333,8 @@ data class BatchPatchItem(
         get() = bundles.firstOrNull { it.missingPatcher != null && (selection.isEmpty() || it.uid in selection.keys) }
 
     /**
-     * State of this item with its [selection] as it is, over the [resolved] one: nothing picked
-     * leaves nothing to run, and anything picked runs even where the defaults had nothing.
+     * State of this item with its [selection] as it is, over the [resolved] one: an empty
+     * selection cannot run, while anything picked runs even where the defaults had no patches.
      */
     fun stateForSelection(resolved: BatchItemState) = when {
         patchCount == 0 -> BatchItemState.NO_SELECTION
