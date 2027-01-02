@@ -36,8 +36,11 @@ import app.morphe.manager.util.AOSP_INSTALLER_PACKAGE
 import app.morphe.manager.util.AOSP_INSTALLER_PACKAGE_LEGACY
 import app.morphe.manager.util.APK_MIMETYPE
 import app.morphe.manager.util.PLAY_STORE_INSTALLER_PACKAGE
+import app.morphe.manager.util.simpleMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -48,9 +51,16 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "Morphe InstallerManager"
+
+/** How long an app may take to leave the device once its uninstall is reported done. */
+private val UNINSTALL_SETTLE_TIMEOUT = 10.seconds
+private val UNINSTALL_SETTLE_POLL = 250.milliseconds
 
 class InstallerManager(
     private val app: Application,
@@ -117,7 +127,6 @@ class InstallerManager(
             InstallerPreferenceTokens.PLAY_STORE -> Token.PlayStore
             InstallerPreferenceTokens.ROOT -> Token.Root
             InstallerPreferenceTokens.ROOT_PLAY_STORE -> Token.RootPlayStore
-            InstallerPreferenceTokens.NONE -> Token.None
             InstallerPreferenceTokens.SHIZUKU -> Token.Shizuku
             InstallerPreferenceTokens.SHIZUKU_PLAY_STORE -> Token.ShizukuPlayStore
             InstallerPreferenceTokens.INTERNAL, null, "" -> Token.Internal
@@ -134,7 +143,6 @@ class InstallerManager(
         Token.PlayStore -> InstallerPreferenceTokens.PLAY_STORE
         Token.Root -> InstallerPreferenceTokens.ROOT
         Token.RootPlayStore -> InstallerPreferenceTokens.ROOT_PLAY_STORE
-        Token.None -> InstallerPreferenceTokens.NONE
         Token.Shizuku -> InstallerPreferenceTokens.SHIZUKU
         Token.ShizukuPlayStore -> InstallerPreferenceTokens.SHIZUKU_PLAY_STORE
         is Token.Component -> token.componentName.flattenToString()
@@ -207,98 +215,73 @@ class InstallerManager(
         prefs.installerPrimary.update(tokenToPreference(token))
     }
 
+    /**
+     * Takes the app recorded as [installType] under [packageName] off the device, through the preferred
+     * installer. A mount only loses its root module, which leaves the stock app.
+     *
+     * @throws UninstallCancelledException if the user dismissed the uninstall dialog.
+     */
     suspend fun uninstallPackage(packageName: String, installType: InstallType?) {
-        if (installType == InstallType.MOUNT) {
-            rootInstaller.uninstall(packageName)
-            return
-        }
-
-        when (val preferredToken = getPreferredToken()) {
-            Token.Shizuku,
-            Token.ShizukuPlayStore -> {
-                if (availabilityFor(preferredToken, checkRoot = true).available) {
-                    when (val result = sessionInstaller.uninstallShizuku(packageName)) {
-                        UninstallResult.Success -> return
-                        is UninstallResult.Failure -> throw Exception(
-                            result.message ?: app.getString(R.string.installer_hint_generic)
-                        )
-                    }
-                }
-                sessionInstaller.uninstall(packageName)
-            }
-
-            Token.Root,
-            Token.RootPlayStore -> {
-                if (availabilityFor(preferredToken, checkRoot = true).available) {
-                    rootInstaller.uninstallPackage(packageName)
-                } else {
-                    sessionInstaller.uninstall(packageName)
-                }
-            }
-
-            else -> sessionInstaller.uninstall(packageName)
-        }
+        if (installType == InstallType.MOUNT) rootInstaller.uninstall(packageName)
+        else uninstall(packageName, getPreferredToken())
     }
 
     /**
-     * Resolves the installation plan based on user's preferred installer.
-     * Returns a [ResolvedPlan] which includes the plan and information about
-     * whether the preferred installer was unavailable.
+     * Uninstalls [packageName] through [token], and through the system dialog where it can't without one.
+     *
+     * @throws UninstallCancelledException if the user dismissed the dialog.
      */
-    fun resolvePlanWithStatus(
-        sourceFile: File,
-        expectedPackage: String,
-        tokenOverride: Token? = null
-    ): ResolvedPlan {
-        val preferredToken = tokenOverride ?: getPreferredToken()
-        val preferredAvailability = availabilityFor(preferredToken, checkRoot = true)
+    suspend fun uninstall(packageName: String, token: Token) {
+        if (!uninstallSilently(packageName, token)) sessionInstaller.uninstall(packageName)
+    }
 
-        // If the preferred installer is available, use it
-        if (preferredAvailability.available) {
-            val plan = createPlan(preferredToken, sourceFile, expectedPackage)
-            if (plan != null) {
-                return ResolvedPlan(
-                    plan = plan,
-                    preferredUnavailable = false,
-                    preferredToken = preferredToken,
-                    unavailabilityReason = null
-                )
+    /**
+     * Uninstalls [packageName] through [token] without asking. False where it can't, or where the app is
+     * still there after that, whatever was reported.
+     */
+    suspend fun uninstallSilently(packageName: String, token: Token): Boolean = withContext(Dispatchers.IO) {
+        if (!token.isSilent || !availabilityFor(token).available) return@withContext false
+
+        val installedAt = pm.getApplicationInfo(packageName)?.sourceDir
+        // Told by the path, as an app that came with the system goes back to the build it came with
+        fun isGone() = pm.getApplicationInfo(packageName)?.sourceDir != installedAt
+
+        val result = try {
+            if (token.usesShizuku) {
+                sessionInstaller.uninstallShizuku(packageName)
+            } else {
+                rootInstaller.uninstallPackage(packageName)
+                UninstallResult.Success
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            UninstallResult.Failure(e.simpleMessage())
+        }
+        when (result) {
+            UninstallResult.Success -> installedAt == null || withTimeoutOrNull(UNINSTALL_SETTLE_TIMEOUT) {
+                while (!isGone()) delay(UNINSTALL_SETTLE_POLL)
+                true
+            } ?: false
+
+            is UninstallResult.Failure -> {
+                Log.w(TAG, "Silent uninstall of $packageName failed: ${result.message}")
+                isGone()
             }
         }
+    }
 
-        // The preferred installer is unavailable - check if it's Shizuku or root (special cases)
-        val isSpecialInstaller = preferredToken.usesShizuku || preferredToken.usesRoot
+    /** Whether an install can go through [token] as things stand, which for root asks for access to it. */
+    suspend fun availability(token: Token): Availability = withContext(Dispatchers.IO) { availabilityFor(token) }
 
-        if (isSpecialInstaller) {
-            // Return info about unavailability so the UI can tell what to do about it
-            return ResolvedPlan(
-                plan = InstallPlan.Internal, // Fallback
-                preferredUnavailable = true,
-                preferredToken = preferredToken,
-                unavailabilityReason = preferredAvailability.reason
-            )
-        }
-
-        // For other installers, try fallback sequence
-        val sequence = buildSequence()
-        sequence.forEach { token ->
-            createPlan(token, sourceFile, expectedPackage)?.let { plan ->
-                return ResolvedPlan(
-                    plan = plan,
-                    preferredUnavailable = preferredToken != token,
-                    preferredToken = preferredToken,
-                    unavailabilityReason = if (preferredToken != token) preferredAvailability.reason else null
-                )
-            }
-        }
-
-        // Fallback to internal install
-        return ResolvedPlan(
-            plan = InstallPlan.Internal,
-            preferredUnavailable = preferredToken != Token.Internal,
-            preferredToken = preferredToken,
-            unavailabilityReason = preferredAvailability.reason
-        )
+    /** How [apk] is installed as [expectedPackage] through [token], which has to be available. */
+    suspend fun planFor(token: Token, apk: File, expectedPackage: String): InstallPlan = when (token) {
+        Token.Internal -> InstallPlan.Internal
+        Token.PlayStore -> InstallPlan.PlayStore
+        Token.Root -> InstallPlan.Root
+        Token.RootPlayStore -> InstallPlan.RootPlayStore
+        Token.Shizuku -> InstallPlan.Shizuku
+        Token.ShizukuPlayStore -> InstallPlan.ShizukuPlayStore
+        is Token.Component -> withContext(Dispatchers.IO) { handOver(token, apk, expectedPackage) }
     }
 
     /**
@@ -336,54 +319,39 @@ class InstallerManager(
             .distinct()
             .map { Token.Component(it) }
 
-    /** The plan for [token], whose availability callers have already checked. */
-    private fun createPlan(
-        token: Token,
-        sourceFile: File,
-        expectedPackage: String
-    ): InstallPlan? {
-        return when (token) {
-            Token.Internal -> InstallPlan.Internal
-            Token.PlayStore -> InstallPlan.PlayStore
-            Token.Root -> InstallPlan.Root
-            Token.RootPlayStore -> InstallPlan.RootPlayStore
-            Token.None -> null
-            Token.Shizuku -> InstallPlan.Shizuku
-            Token.ShizukuPlayStore -> InstallPlan.ShizukuPlayStore
-            is Token.Component -> {
-                val uri = InstallerFileProvider.getUriForFile(app, sourceFile)
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, APK_MIMETYPE)
-                    @SuppressLint("WrongConstant")
-                    addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-                    )
-                    clipData = ClipData.newRawUri("APK", uri)
-                    // Not asked for a result: an installer that goes on in the background would keep an
-                    // empty screen over Morphe until it has one
-                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                    putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
-                    component = token.componentName
-                }
-                @SuppressLint("WrongConstant")
-                app.grantUriPermission(
-                    token.componentName.packageName,
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-                )
-                InstallPlan.External(
-                    intent = intent,
-                    uri = uri,
-                    expectedPackage = expectedPackage,
-                    installerLabel = resolveLabels(token.componentName).first,
-                    token = token
-                )
-            }
+    /** Makes [apk] readable for the installer app behind [token] and describes how to open it there. */
+    private fun handOver(token: Token.Component, apk: File, expectedPackage: String): InstallPlan.External {
+        val uri = InstallerFileProvider.getUriForFile(app, apk)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, APK_MIMETYPE)
+            @SuppressLint("WrongConstant")
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+            clipData = ClipData.newRawUri("APK", uri)
+            // Not asked for a result: an installer that goes on in the background would keep an
+            // empty screen over Morphe until it has one
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            putExtra(Intent.EXTRA_INSTALLER_PACKAGE_NAME, app.packageName)
+            component = token.componentName
         }
+        @SuppressLint("WrongConstant")
+        app.grantUriPermission(
+            token.componentName.packageName,
+            uri,
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        )
+        return InstallPlan.External(
+            intent = intent,
+            uri = uri,
+            expectedPackage = expectedPackage,
+            installerLabel = resolveLabels(token.componentName).first,
+            token = token
+        )
     }
 
     /** The app's name with the activity's own, which is null where it only repeats the app's. */
@@ -403,7 +371,6 @@ class InstallerManager(
         val [label, description] = when (token) {
             Token.Internal ->
                 R.string.home_app_info_install_type_system_installer to R.string.installer_internal_description
-            Token.None -> R.string.installer_option_none to R.string.installer_none_description
             Token.PlayStore ->
                 R.string.home_app_info_install_type_play_store to R.string.installer_play_store_description
             Token.Root -> R.string.home_app_info_install_type_root to R.string.installer_root_description
@@ -437,25 +404,6 @@ class InstallerManager(
         )
     }
 
-    private fun buildSequence(): List<Token> {
-        val tokens = mutableListOf<Token>()
-        val preferred = getPreferredToken()
-
-        fun add(token: Token) {
-            if (token == Token.None) return
-            if (token in tokens) return
-            // Use checkRoot = true here to ensure we only add available installers
-            if (!availabilityFor(token, checkRoot = true).available) return
-            tokens += token
-        }
-
-        add(preferred)
-
-        if (Token.Internal !in tokens) add(Token.Internal)
-
-        return tokens
-    }
-
     private fun availabilityFor(token: Token, checkRoot: Boolean = true): Availability = when (token) {
         Token.Internal,
         Token.PlayStore -> Availability(true)
@@ -473,8 +421,6 @@ class InstallerManager(
                 Availability(true)
             }
         }
-        Token.None -> Availability(true)
-
         Token.Shizuku,
         Token.ShizukuPlayStore -> {
             if (!sessionInstaller.isShizukuInstalled()) {
@@ -490,7 +436,7 @@ class InstallerManager(
 
         is Token.Component -> {
             if (isComponentAvailable(token.componentName)) Availability(true)
-            else Availability(false, R.string.installer_status_not_supported)
+            else Availability(false, R.string.installer_status_app_unavailable)
         }
     }
 
@@ -569,17 +515,6 @@ class InstallerManager(
         @param:StringRes val reason: Int? = null
     )
 
-    /**
-     * Result of [resolvePlanWithStatus] that includes information about
-     * whether the user's preferred installer was unavailable.
-     */
-    data class ResolvedPlan(
-        val plan: InstallPlan,
-        val preferredUnavailable: Boolean,
-        val preferredToken: Token,
-        @param:StringRes val unavailabilityReason: Int?
-    )
-
     sealed class Token {
         /**
          * Whether an install through it can go ahead right after patching, which is what the
@@ -587,11 +522,7 @@ class InstallerManager(
          * silently.
          */
         val supportsAutoInstall: Boolean
-            get() = when (this) {
-                Shizuku, ShizukuPlayStore, Root, RootPlayStore -> true
-                Internal -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                else -> false
-            }
+            get() = isSilent || this == Internal && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
         /** The same installer with Google Play as the install source, null where it has none. */
         val playStoreVariant: Token?
@@ -622,6 +553,10 @@ class InstallerManager(
         val usesShizuku: Boolean
             get() = withoutPlayStore == Shizuku
 
+        /** Whether it installs and uninstalls without the user confirming it in a system dialog. */
+        val isSilent: Boolean
+            get() = usesRoot || usesShizuku
+
         object Internal : Token()
         object PlayStore : Token()
 
@@ -629,7 +564,6 @@ class InstallerManager(
         object RootPlayStore : Token()
         object Shizuku : Token()
         object ShizukuPlayStore : Token()
-        object None : Token()
         data class Component(val componentName: ComponentName) : Token()
     }
 
@@ -690,6 +624,5 @@ private fun InstallerManager.Token.describe(): String = when (this) {
     InstallerManager.Token.RootPlayStore -> "RootPlayStore"
     InstallerManager.Token.Shizuku -> "Shizuku"
     InstallerManager.Token.ShizukuPlayStore -> "ShizukuPlayStore"
-    InstallerManager.Token.None -> "None"
     is InstallerManager.Token.Component -> "Component(${componentName.flattenToString()})"
 }

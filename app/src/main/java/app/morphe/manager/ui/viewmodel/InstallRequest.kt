@@ -27,8 +27,9 @@ import java.io.File
  * @param patchedFromInstalled Whether [file] was patched from the app as it is installed here, whose
  *   key is bound to differ.
  * @param isAutomatic Whether it starts on its own right after patching, where nobody is there to answer.
- * @param showsConflicts Whether the screen it is started from shows a conflict nobody expected itself,
- *   see [InstallViewModel.settleConflict], rather than having it asked about on a page of its own.
+ * @param showsOutcome Whether the screen it is started from shows itself how it ended. A failure is then
+ *   told by no message, and a conflict nobody expected is left to [InstallViewModel.settleConflict]
+ *   rather than asked about on a page of its own.
  * @param onPersistApp Records the app once it is installed as a package, and returns whether it did.
  * @param onInstalled Told the package installed.
  * @param onFailed Told why an attempt ended without an install, null where the user backed out of it,
@@ -43,7 +44,7 @@ class InstallRequest(
     val deletesStockApk: Boolean = true,
     val patchedFromInstalled: Boolean = false,
     val isAutomatic: Boolean = false,
-    val showsConflicts: Boolean = false,
+    val showsOutcome: Boolean = false,
     val onPersistApp: suspend (packageName: String, installType: InstallType) -> Boolean,
     val onInstalled: (installedPackageName: String) -> Unit = {},
     val onFailed: (message: String?) -> Unit = {}
@@ -52,14 +53,32 @@ class InstallRequest(
     fun expects(conflict: InstallState.Conflict): Boolean = patchedFromInstalled && conflict.isInstalledKey
 }
 
+/** The installer the user picks for the installs that share it: a single one, or all of a queue. */
+class InstallerPick internal constructor() {
+    /** The one picked, null while the installs go through the preferred one. */
+    internal var token: InstallerManager.Token? = null
+
+    /** Whether the user backed out of picking, which leaves every install still to come undone. */
+    internal var isDeclined = false
+
+    /** How many installs go through it. */
+    internal var installs = 0
+}
+
 /**
  * A [request] on its way, with what the user settled for it so far.
  *
  * @param mounts Whether it is mounted rather than installed.
+ * @param pick What it is installed through, unless it is mounted.
  */
-class InstallRun internal constructor(val request: InstallRequest, val mounts: Boolean) {
-    /** The installer picked for this install alone, null while it goes through the preferred one. */
-    internal var installer: InstallerManager.Token? = null
+class InstallRun internal constructor(
+    val request: InstallRequest,
+    val mounts: Boolean,
+    internal val pick: InstallerPick
+) {
+    init {
+        if (!mounts) pick.installs++
+    }
 
     /**
      * Whether the signature check is left to the platform, for rooted devices where a module removes

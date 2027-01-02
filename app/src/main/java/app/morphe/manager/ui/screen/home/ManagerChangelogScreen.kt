@@ -274,15 +274,32 @@ private fun UpdateFooter(
             )
         )
 
-        // The install itself runs in Android's hands, so there is only its progress to show
-        UpdateViewModel.State.INSTALLING -> listOf(
-            ButtonAction(
-                text = stringResource(R.string.installing_ellipsis),
-                onClick = {},
-                icon = MaterialSymbols.Rounded.Install_mobile,
-                progress = ButtonProgress(fraction = null)
-            )
-        )
+        UpdateViewModel.State.INSTALLING -> {
+            val awaitsConfirmation by updateViewModel.awaitsConfirmation.collectAsStateWithLifecycle()
+            if (isConfirmationHidden(awaitsConfirmation)) {
+                listOf(
+                    ButtonAction(
+                        text = stringResource(R.string.installer_reopen),
+                        onClick = updateViewModel::reopenInstaller,
+                        icon = MaterialSymbols.Rounded.Install_mobile
+                    ),
+                    ButtonAction(
+                        text = stringResource(android.R.string.cancel),
+                        onClick = updateViewModel::cancelInstall
+                    )
+                )
+            } else {
+                // The install itself runs in Android's hands, so there is only its progress to show
+                listOf(
+                    ButtonAction(
+                        text = stringResource(R.string.installing_ellipsis),
+                        onClick = {},
+                        icon = MaterialSymbols.Rounded.Install_mobile,
+                        progress = ButtonProgress(fraction = null)
+                    )
+                )
+            }
+        }
 
         UpdateViewModel.State.FAILED -> afterFailure
 

@@ -76,7 +76,7 @@ class InstallerChoiceViewModelTest {
         )
         runMain(10.seconds) { install.installerChoice.subject != null }
 
-        assertEquals("com.example.app", install.installerChoice.subject)
+        assertEquals(InstallViewModel.InstallerSubject("com.example.app", installs = 1), install.installerChoice.subject)
         assertNotNull(installerManager.knownEntries)
     }
 }

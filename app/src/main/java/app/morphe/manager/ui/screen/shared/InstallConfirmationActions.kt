@@ -30,10 +30,14 @@ private val HIDDEN_CONFIRMATION_GRACE = 2.seconds
  * While the dialog is up it covers this screen, which is then not resumed.
  */
 @Composable
-fun InstallState.awaitsHiddenConfirmation(): Boolean {
+fun InstallState.awaitsHiddenConfirmation(): Boolean =
+    isConfirmationHidden((this as? InstallState.Installing)?.awaitingConfirmation == true)
+
+/** [awaitsHiddenConfirmation] of any install that is [awaitingConfirmation]. */
+@Composable
+fun isConfirmationHidden(awaitingConfirmation: Boolean): Boolean {
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val isUncovered = (this as? InstallState.Installing)?.awaitingConfirmation == true &&
-            lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val isUncovered = awaitingConfirmation && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     // The dialog takes a moment to come up, and an uninstall the user agreed to says nothing until
     // it is done, so only a wait that lasts is taken for a lost dialog
     var lasts by remember(isUncovered) { mutableStateOf(false) }

@@ -367,9 +367,13 @@ sealed interface Screen : NavKey {
     /** The selections of other apps and sources the one in [target] can be copied from, closed with the copy picked. */
     data class CopySelection(override val request: String, val target: CopyTarget) : ForResult<SelectionCopy>
 
-    /** The installers the install of [packageName] can go through, closed with the one picked. */
+    /**
+     * The installers [packageName] can be installed through, closed with the one picked. It goes for all
+     * [installs] of a queue, which [packageName] is then only the first of.
+     */
     data class InstallerChoice(
         override val request: String,
-        val packageName: String
+        val packageName: String,
+        val installs: Int
     ) : ForResult<InstallerManager.Token>
 }

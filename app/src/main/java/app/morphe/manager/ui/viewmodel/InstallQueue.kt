@@ -61,7 +61,9 @@ class InstallQueue internal constructor(
     ) {
         if (requests.isEmpty()) return
         installer.start(R.string.installing_ellipsis) {
-            val done = installAll(requests.map(installer::runOf)).filterValues { it is InstallState.Installed }.keys
+            // One installer for all of them, so it is asked about once
+            val pick = InstallerPick()
+            val done = installAll(requests.map { installer.runOf(it, pick) }).filterValues { it is InstallState.Installed }.keys
             active = null
             // Counted apart from the installs, so the summary does not call a mount one
             val mounted = done.count { it.mounts }
@@ -96,10 +98,7 @@ class InstallQueue internal constructor(
             if (!installer.viewModelScope.isActive) return@buildMap
             position = index + 1
             active = run
-            val state = step(run)
-            // Named, as the summary that follows only counts what was skipped
-            if (state is InstallState.Error) messages.show("${run.request.app.name}: ${state.message}")
-            put(run, state)
+            put(run, step(run))
         }
     }
 }

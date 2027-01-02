@@ -467,8 +467,6 @@ class SessionInstaller(private val app: Application) {
 
     /**
      * Silent uninstall via Shizuku/Sui. Suspends until uninstall completes.
-     *
-     * @throws UninstallCancelledException if uninstall was aborted or the coroutine was canceled.
      */
     suspend fun uninstallShizuku(packageName: String): UninstallResult {
         Log.d(TAG, "uninstallShizuku: $packageName")
@@ -480,10 +478,7 @@ class SessionInstaller(private val app: Application) {
                 UninstallResult.Failure(result.message)
             }
         } catch (e: ShizukuInstaller.InstallerOperationException) {
-            when (e.status) {
-                PackageInstaller.STATUS_FAILURE_ABORTED -> throw UninstallCancelledException()
-                else -> UninstallResult.Failure(e.message)
-            }
+            UninstallResult.Failure(e.message)
         } catch (_: TimeoutCancellationException) {
             UninstallResult.Failure("Timed out waiting for Shizuku uninstall result")
         }

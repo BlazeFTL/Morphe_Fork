@@ -39,6 +39,7 @@ class ApkInstaller(
         Log.d(TAG, "Installing $packageName through ${plan::class.simpleName}")
         val replacesSelf = packageName == app.packageName
         unmountIfMounted(packageName)
+        val updatedBefore = lastUpdateTime(packageName)
 
         val result = try {
             when (plan) {
@@ -68,12 +69,12 @@ class ApkInstaller(
                 is InstallPlan.External -> installerManager.installExternal(plan)
             }
         } catch (e: InstallCancelledException) {
-            if (!isInstalled(apk, packageName)) throw e
+            if (!wentThrough(apk, packageName, updatedBefore)) throw e
             Log.w(TAG, "The installer reported $packageName canceled, but the installed APK matches")
             return InstallResult.Success
         }
 
-        if (result is InstallResult.Failure && isInstalled(apk, packageName)) {
+        if (result is InstallResult.Failure && wentThrough(apk, packageName, updatedBefore)) {
             Log.w(TAG, "The installer reported $packageName failed, but the installed APK matches")
             return InstallResult.Success
         }
@@ -122,13 +123,20 @@ class ApkInstaller(
     }
 
     /**
-     * Whether [packageName] is installed from [apk] itself. Some installers report a failure or a
-     * cancel for an install that went through all the same.
+     * Whether [packageName] was installed from [apk] since [updatedBefore]. Some installers report a
+     * failure or a cancel for an install that went through all the same. The APK alone does not tell,
+     * as a reinstall that was turned down finds the same one in place.
      */
-    private suspend fun isInstalled(apk: File, packageName: String): Boolean = withContext(Dispatchers.IO) {
-        val installed = pm.getApplicationInfo(packageName)?.sourceDir?.takeIf { it.isNotEmpty() }
-            ?: return@withContext false
-        val installedHash = File(installed).sha256OrNull() ?: return@withContext false
-        installedHash == apk.sha256OrNull()
+    private suspend fun wentThrough(apk: File, packageName: String, updatedBefore: Long?): Boolean =
+        withContext(Dispatchers.IO) {
+            if (lastUpdateTime(packageName) == updatedBefore) return@withContext false
+            val installed = pm.getApplicationInfo(packageName)?.sourceDir?.takeIf { it.isNotEmpty() }
+                ?: return@withContext false
+            val installedHash = File(installed).sha256OrNull() ?: return@withContext false
+            installedHash == apk.sha256OrNull()
+        }
+
+    private suspend fun lastUpdateTime(packageName: String): Long? = withContext(Dispatchers.IO) {
+        pm.getPackageInfo(packageName)?.lastUpdateTime
     }
 }

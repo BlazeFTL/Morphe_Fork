@@ -43,7 +43,6 @@ import app.morphe.manager.domain.repository.OriginalApkRepository
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.selection.appliedPatches
 import app.morphe.manager.notification.UserMessages
-import app.morphe.manager.ui.model.InstallState
 import app.morphe.manager.ui.model.PatchedApp
 import app.morphe.manager.ui.model.appliedBundles
 import app.morphe.manager.ui.model.displayedPackageInfo
@@ -227,26 +226,9 @@ class InstalledAppInfoViewModel(
                 isLoading = false
             }
         }
-        observeInstaller()
-        // Also what the installer has no result for, such as an uninstall whose install is then given up on
+        // Whoever changes the install, as an uninstall whose install is then given up on leaves no result
         viewModelScope.launch {
-            pm.packageChanges.filter { it == packageName }.collect { refreshAppState() }
-        }
-    }
-
-    /** Follows what the installer does from here on, also while another screen is open over the page. */
-    private fun observeInstaller() {
-        viewModelScope.launch {
-            snapshotFlow { installer.installState }.drop(1).collect { state ->
-                when (state) {
-                    is InstallState.Installed -> refreshAppState()
-                    is InstallState.Error -> messages.show(state.message)
-                    else -> Unit
-                }
-            }
-        }
-        viewModelScope.launch {
-            snapshotFlow { installer.mountOperation }.drop(1).filter { it == null }.collect { refreshAppState() }
+            merge(pm.packageChanges, rootInstaller.mountChanges).filter { it == packageName }.collect { refreshAppState() }
         }
     }
 

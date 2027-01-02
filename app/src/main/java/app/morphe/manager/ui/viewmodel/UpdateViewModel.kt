@@ -24,6 +24,7 @@ import app.morphe.manager.domain.installer.ApkInstaller
 import app.morphe.manager.domain.installer.InstallCancelledException
 import app.morphe.manager.domain.installer.InstallResult
 import app.morphe.manager.domain.installer.InstallerManager
+import app.morphe.manager.domain.installer.SessionInstaller
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.ManagerUpdateRepository
 import app.morphe.manager.network.api.ReleaseAPI
@@ -58,6 +59,7 @@ class UpdateViewModel(
     private val prefs: PreferencesManager,
     private val installerManager: InstallerManager,
     private val apkInstaller: ApkInstaller,
+    private val sessionInstaller: SessionInstaller,
     private val pm: PM,
     private val foregroundWork: ForegroundWork
 ) : ViewModel() {
@@ -70,6 +72,10 @@ class UpdateViewModel(
     /** Whether the download is held up by the device being offline. */
     val waitingForNetwork: StateFlow<Boolean> = networkInfo
         .offlineWhile(snapshotFlow { state == State.DOWNLOADING })
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Whether the install waits for the user in an installer that went on without a screen. */
+    val awaitsConfirmation: StateFlow<Boolean> = sessionInstaller.awaitingConfirmation
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** What ended the last download or install, until the next one starts. */
@@ -232,17 +238,13 @@ class UpdateViewModel(
         }
 
         val apk = managerUpdateRepository.downloadedApk
-        val plan = installerManager.resolvePlanWithStatus(
-            apk,
-            app.packageName
-        ).plan
-
-        (plan as? InstallerManager.InstallPlan.External)?.let {
-            messages.show(R.string.installer_external_launched, it.installerLabel)
-        }
         state = State.INSTALLING
         try {
             foregroundWork.hold(OngoingContent(app.getText(R.string.installing_manager_update))).use {
+                val plan = planFor(apk)
+                (plan as? InstallerManager.InstallPlan.External)?.let {
+                    messages.show(R.string.installer_external_launched, it.installerLabel)
+                }
                 handleInstallResult(apkInstaller.install(plan, apk, app.packageName), apk)
             }
         } catch (_: InstallCancelledException) {
@@ -252,6 +254,20 @@ class UpdateViewModel(
             if (error is CancellationException) throw error
             failInstall(error.simpleMessage().orEmpty())
         }
+    }
+
+    /** Brings back the installer the install waits on. */
+    fun reopenInstaller() = sessionInstaller.reopenConfirmation()
+
+    /** Gives up on the install the installer waits on. */
+    fun cancelInstall() = sessionInstaller.cancelConfirmation()
+
+    /** How [apk] is installed: through the preferred installer, or the system one where that can't be used. */
+    private suspend fun planFor(apk: File): InstallerManager.InstallPlan {
+        val preferred = installerManager.getPreferredToken()
+        val isUsable = installerManager.availability(preferred).available
+        val token = if (isUsable) preferred else InstallerManager.Token.Internal
+        return installerManager.planFor(token, apk, app.packageName)
     }
 
     /** Ends the attempt in [State.FAILED], telling [userMessage] in place of [message] outside its screen. */

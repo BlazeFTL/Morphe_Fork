@@ -19,6 +19,7 @@ import app.morphe.manager.notification.UserMessages
 import app.morphe.manager.util.BATCH_UNINSTALL_TIMEOUT
 import app.morphe.manager.util.batchActionSummary
 import app.morphe.manager.util.simpleMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Removes apps from the device one after another, reporting the whole batch in one summary. */
@@ -108,6 +109,7 @@ class BatchUninstaller(
                     skipped++
                 }
             }.onFailure { error ->
+                if (error is CancellationException) throw error
                 skipped++
                 if (error !is UninstallCancelledException) {
                     messages.show(R.string.uninstall_app_fail, error.simpleMessage())

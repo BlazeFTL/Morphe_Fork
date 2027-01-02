@@ -20,7 +20,7 @@ import com.composables.icons.materialsymbols.rounded.*
 import org.koin.androidx.compose.koinViewModel
 
 /**
- * Page shown when user's preferred installer (Shizuku/Root) is unavailable. It follows Shizuku
+ * Page shown when the installer an install goes through is unavailable. It follows Shizuku
  * while it is on screen, so starting it leaves only the install to retry.
  *
  * @param reason Why it could not be used when the install asked for it, null where that is not known.

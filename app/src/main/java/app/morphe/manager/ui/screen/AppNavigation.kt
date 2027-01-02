@@ -401,6 +401,7 @@ private fun EntryProviderScope<Screen>.runOutcomeScreens(navigator: Navigator) {
     entry<Screen.InstallerChoice> { screen ->
         InstallerChoiceScreen(
             packageName = screen.packageName,
+            installs = screen.installs,
             onInstall = { navigator.closeWith(screen, it) },
             onOpenShizukuStatus = { navigator.open(Screen.ShizukuStatus) },
             onBack = { navigator.close(screen) }

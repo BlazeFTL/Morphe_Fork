@@ -67,7 +67,8 @@ and opens the file picker when you come back, so the file lands on the app it wa
 
 **Install when finished** decides what happens after the last app. Off keeps the patched APKs
 so you install them yourself; on hands the whole batch to the installer as soon as patching
-ends.
+ends. If Morphe is in the background by then, only Shizuku and root install go ahead, and the
+rest waits until you come back.
 
 Leaving the list without starting asks whether to **Keep** the queue or **Clear** it. A queue you
 keep waits on the home screen until you start it.

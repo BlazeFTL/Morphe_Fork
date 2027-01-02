@@ -21,6 +21,7 @@ import app.morphe.manager.domain.apk.SelectedApp
 import app.morphe.manager.domain.installer.ApkInstaller
 import app.morphe.manager.domain.installer.InstallResult
 import app.morphe.manager.domain.installer.InstallerManager
+import app.morphe.manager.domain.manager.AfterPatching
 import app.morphe.manager.domain.manager.PreferencesManager
 import app.morphe.manager.domain.repository.PatchBundleRepository
 import app.morphe.manager.domain.repository.SourceMuteRepository
@@ -560,18 +561,17 @@ class BatchPatchCoordinator(
     }
 
     /**
-     * Installs [items] through Shizuku, the only installer that never asks, and records what
+     * Installs [items] through root or Shizuku, the installers that never ask, and records what
      * happened on the run. Whatever does not go in stays on the summary, where the user
      * installs it through the interactive installer.
      */
     private suspend fun installPatchedUnattended(items: List<BatchPatchItem>) {
-        val plan = when (installerManager.getPreferredToken()) {
-            InstallerManager.Token.Shizuku -> InstallerManager.InstallPlan.Shizuku
-            InstallerManager.Token.ShizukuPlayStore -> InstallerManager.InstallPlan.ShizukuPlayStore
-            else -> {
-                Log.d(TAG, "Preferred installer cannot install unattended")
-                return
-            }
+        // Left to the summary, which asks for the installer first
+        if (prefs.afterPatching.get() == AfterPatching.ASK_INSTALLER) return
+        val token = installerManager.getPreferredToken()
+        if (!token.isSilent || !installerManager.availability(token).available) {
+            Log.d(TAG, "Preferred installer cannot install unattended")
+            return
         }
 
         for (item in items) {
@@ -583,6 +583,7 @@ class BatchPatchCoordinator(
             // Read from the build when it was patched, which a patch may have renamed
             val targetPackage = build.exportData.packageName
 
+            val plan = installerManager.planFor(token, file, targetPackage)
             val result = runCatching { apkInstaller.install(plan, file, targetPackage) }.getOrElse { error ->
                 Log.w(TAG, "Unattended install failed for $targetPackage", error)
                 null

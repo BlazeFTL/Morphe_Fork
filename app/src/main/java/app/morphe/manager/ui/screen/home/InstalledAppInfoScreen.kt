@@ -1002,7 +1002,7 @@ private fun installedAppActionGroups(
     onDelete: () -> Unit
 ): List<List<ActionItem>> {
     val isInstalling = installViewModel.installState is InstallState.Installing
-    val isMountBusy = installViewModel.mountOperation != null
+    val isMountBusy = installViewModel.isMountBusy
     val stageLabel = installViewModel.installState.stageLabel()
     val packageName = installedApp.currentPackageName
 
@@ -1023,7 +1023,7 @@ private fun installedAppActionGroups(
                 ),
                 icon = MaterialSymbols.Rounded.Install_mobile,
                 onClick = onInstallSavedCopy,
-                isLoading = isInstalling,
+                isLoading = isInstalling || isMountBusy,
                 iconOnly = canOpen
             )
             add(install)
@@ -1049,7 +1049,7 @@ private fun installedAppActionGroups(
                         text = stringResource(R.string.unmount),
                         icon = MaterialSymbols.Rounded.Link_off,
                         onClick = { installViewModel.unmount(packageName) },
-                        isLoading = isMountBusy
+                        isLoading = isMountBusy || isInstalling
                     )
                 )
             } else if (!restoreOfferedAbove) {

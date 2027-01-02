@@ -1258,10 +1258,9 @@ The image dimensions must be as follows:
     <string name="installer_root_play_store_description">Installs silently with root and sets Google Play Store as the install source</string>
     <string name="installer_shizuku_description">Installs silently using Shizuku or Sui</string>
     <string name="installer_shizuku_play_store_description">Installs silently through Shizuku or Sui and sets Google Play Store as the install source</string>
-    <string name="installer_option_none">No fallback</string>
-    <string name="installer_none_description">No fallback installer is configured</string>
     <string name="installer_status_requires_root">Requires root access</string>
-    <string name="installer_status_not_supported">Not supported for this action</string>
+    <!-- Another app picked as the installer, which was uninstalled or changed since -->
+    <string name="installer_status_app_unavailable">This app is no longer installed or can\'t install APKs</string>
     <string name="installer_status_shizuku_not_installed">Install Shizuku or Sui to use this option</string>
     <string name="installer_status_shizuku_not_running">Start Shizuku or Sui and try again</string>
     <string name="installer_status_shizuku_permission">Grant permission to Morphe from the Shizuku app</string>

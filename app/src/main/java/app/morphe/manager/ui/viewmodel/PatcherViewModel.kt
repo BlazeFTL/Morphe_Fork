@@ -790,7 +790,7 @@ class PatcherViewModel(
                     deletesStockApk = selectedApp.temporary,
                     patchedFromInstalled = selectedApp.fromInstalledDevice,
                     isAutomatic = automatic,
-                    showsConflicts = true,
+                    showsOutcome = true,
                     onPersistApp = ::recordInstall
                 )
             )
@@ -854,8 +854,8 @@ class PatcherViewModel(
     override fun onCleared() {
         patcherWorkerId?.uuid?.let(workManager::cancelWorkById)
         releaseForeground()
-        // A mount restores the stock app from the input, and drops it itself once done
-        if (!installStarted || !usingMountInstall) discardInput()
+        // A mount under way still restores the stock app from the input
+        installer.onceIdle(::discardInput)
         stopCompletionSound()
         patchRun.stopStallWatch()
 
