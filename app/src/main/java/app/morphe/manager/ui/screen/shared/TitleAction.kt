@@ -31,8 +31,9 @@ enum class TitleActionStyle {
     /** Tonal circle in the primary palette. Use for standing actions such as add or sort */
     Accent,
     /**
-     * Neutral tonal circle, the one an idle [Toggle] draws. Use for standing actions on a panel
-     * that keeps its header out of the primary palette, so they sit beside its toggles as one row
+     * Neutral tonal circle, the one an idle [Toggle] draws. Use for standing actions that stay out
+     * of the primary palette, such as the way back or a close button, so they sit beside the toggles
+     * as one row
      */
     Neutral,
     /** Neutral tonal circle with an icon in the error color. Use for bulk destructive actions */
@@ -42,7 +43,7 @@ enum class TitleActionStyle {
 }
 
 /**
- * Icon action rendered in the title row of a header or a [DockedPanel]. Uniforms the
+ * Icon action rendered in the title row of a header or a card. Uniforms the
  * button styles used across headers so callers only pick an icon and a semantic style.
  * Never labeled, it shows [contentDescription] in an [IconTooltip] instead.
  *

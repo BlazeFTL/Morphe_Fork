@@ -29,6 +29,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -37,10 +39,9 @@ import app.morphe.manager.ui.screen.shared.AppButtonRow
 import app.morphe.manager.ui.screen.shared.AppWindow
 import app.morphe.manager.ui.screen.shared.Defaults
 import app.morphe.manager.ui.screen.shared.MainPage
-import app.morphe.manager.ui.screen.shared.PanelHeader
-import app.morphe.manager.ui.screen.shared.PanelSubtitle
-import app.morphe.manager.ui.screen.shared.PanelTitle
 import app.morphe.manager.ui.screen.shared.ProvideBringIntoViewInsets
+import app.morphe.manager.ui.screen.shared.TitleAction
+import app.morphe.manager.ui.screen.shared.TitleActionStyle
 import app.morphe.manager.ui.screen.shared.autoMirrored
 import app.morphe.manager.ui.screen.shared.boundsOnScreen
 import app.morphe.manager.ui.screen.shared.windowGlass
@@ -252,16 +253,31 @@ private fun OnboardingCard(
         border = windowGlassBorder()
     ) {
         Column(modifier = Modifier.padding(bottom = Defaults.SpaceLarge)) {
-            PanelHeader(
-                title = {
-                    Column {
-                        PanelTitle(text = title)
-                        PanelSubtitle(text = stringResource(R.string.onboarding_step_of, step, totalSteps))
-                    }
-                },
-                onClose = onSkip,
-                closeLabel = stringResource(R.string.skip)
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = Defaults.SpaceLarge, vertical = Defaults.SpaceMedium),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(R.string.onboarding_step_of, step, totalSteps),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TitleAction(
+                    icon = MaterialSymbols.Rounded.Close,
+                    contentDescription = stringResource(R.string.skip),
+                    onClick = onSkip,
+                    style = TitleActionStyle.Neutral
+                )
+            }
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodyMedium,

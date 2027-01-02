@@ -228,6 +228,6 @@ fun BoxScope.HeaderBand(
         modifier = Modifier
             .matchParentSize()
             .graphicsLayer { alpha = (scrolledPast() / HeaderBandFadeDistance.toPx()).coerceIn(0f, 1f) }
-            .glassFill(glass, shape, backdrop, GlassDensity.PANEL, docked = ScreenEdge.TOP)
+            .glassFill(glass, shape, backdrop, GlassDensity.PANEL, atTop = true)
     )
 }

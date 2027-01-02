@@ -72,9 +72,6 @@ enum class GlassDensity(
     LENS(0.55f, 0f, overControls = true)
 }
 
-/** An edge of the screen a surface stands at. */
-enum class ScreenEdge { TOP, BOTTOM }
-
 /**
  * Content marked with [backdropSource] for the glass floating over it to blur, see [glassFill].
  * Recorded only while there is such glass. Without a [layer] nothing blurs and the glass is solid.
@@ -135,7 +132,7 @@ fun Modifier.backdropSource(backdrop: GlassBackdrop): Modifier {
  * under its [glass] tint, thin enough to hint at what passes beneath. Where there is no [backdrop],
  * the platform cannot draw glass or the style is solid, the fill hides the content.
  *
- * @param docked The edge of the screen the surface runs up to, over its whole width.
+ * @param atTop Whether the surface runs up to the top of the screen, over its whole width.
  * @param litEdge Whether light catches on the edge of liquid glass, in place of its [glassBorder].
  */
 @Composable
@@ -144,13 +141,13 @@ fun Modifier.glassFill(
     shape: Shape,
     backdrop: GlassBackdrop? = LocalGlassBackdrop.current,
     density: GlassDensity = GlassDensity.CONTROL,
-    docked: ScreenEdge? = null,
+    atTop: Boolean = false,
     litEdge: Boolean = ThemeTraitsDefaults.hasOutlines()
 ): Modifier {
     val page = MaterialTheme.colorScheme.background
     val tint = glass.compositeOver(page)
     if (backdrop?.layer == null) return background(tint, shape)
-    if (isLiquidGlass(backdrop)) return liquidGlassFill(tint, shape, backdrop, density, docked, litEdge)
+    if (isLiquidGlass(backdrop)) return liquidGlassFill(tint, shape, backdrop, density, atTop, litEdge)
 
     KeepRecorded(backdrop)
     val radius = with(LocalDensity.current) { GlassBlurRadius.toPx() } * GlassBlurScale
