@@ -6,8 +6,8 @@
 package app.morphe.manager.ui.viewmodel
 
 import androidx.lifecycle.SavedStateHandle
+import app.morphe.manager.domain.apk.ApkProblem
 import app.morphe.manager.domain.batch.BatchTarget
-import app.morphe.manager.ui.model.ApkProblem
 import app.morphe.manager.ui.model.navigation.Screen
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,7 +17,7 @@ import kotlin.test.assertTrue
 class RunStepsTest {
     private val navigator = Navigator(SavedStateHandle())
     private val queue = Screen.BatchPatcher(listOf(BatchTarget("app.example")))
-    private val problem = Screen.RunProblem(ApkProblem.SplitArchive("app.example", "Example"))
+    private val problem = Screen.RunProblem("app.example", "Example", ApkProblem.SplitArchive)
 
     private var timesLeft = 0
     private val steps = RunSteps(navigator, queue = null, onLeft = { timesLeft++ })

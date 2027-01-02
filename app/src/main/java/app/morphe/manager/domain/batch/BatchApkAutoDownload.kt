@@ -30,9 +30,9 @@ internal enum class AutoDownload {
 }
 
 /**
- * What the automatic pass does with [newest] for this app: fetches it where the app has no APK, one
- * behind it, or one past it that no patch accepts. Choices the user made by hand are left alone,
- * since a new APK resolves the app from scratch.
+ * What the automatic pass does with [newest] for this app: fetches it where the app has no APK of the
+ * right kind, one behind it, or one past it that no patch accepts. Choices the user made by hand are
+ * left alone, since a new APK resolves the app from scratch.
  *
  * @param patchedVersion The newest version among the installs the run rebuilds, see [replacedBy].
  * @param allowUnverifiable Whether the user accepts APKs whose signature cannot be checked.
@@ -44,22 +44,27 @@ internal fun BatchPatchItem.autoDownload(
     patchedVersion: String? = null,
     allowUnverifiable: Boolean = false
 ): AutoDownload {
-    if (selectionEdited || forceVersionMismatch) return AutoDownload.SKIP
+    // Fetched APKs are for this device, so none replaces one accepted for another
+    if (selectionEdited || forceVersionMismatch || BatchItemState.FOREIGN_ABI in accepted) return AutoDownload.SKIP
     when (state) {
         BatchItemState.NEEDS_APK,
         BatchItemState.READY,
         BatchItemState.VERSION_MISMATCH,
+        BatchItemState.FOREIGN_ABI,
+        BatchItemState.SPLIT_ARCHIVE,
         BatchItemState.UNVERIFIED_SIGNATURE -> Unit
         else -> return AutoDownload.SKIP
     }
     if (!canVerifySignature && !allowUnverifiable) return AutoDownload.UNVERIFIABLE
     if (ignoredVersion != null && newest?.target?.version == ignoredVersion) return AutoDownload.IGNORED_VERSION
 
-    // Nothing names a version, so only an app without an APK has something to download
-    val target = newest?.target
-        ?: return if (state == BatchItemState.NEEDS_APK) AutoDownload.FETCH else AutoDownload.SKIP
+    // An APK of the wrong kind counts as none, whatever its version
+    val source = source?.takeUnless {
+        state == BatchItemState.FOREIGN_ABI || state == BatchItemState.SPLIT_ARCHIVE
+    } ?: return AutoDownload.FETCH
 
-    val source = source ?: return AutoDownload.FETCH
+    // Nothing names a version, so an app that has its APK has nothing to download
+    val target = newest?.target ?: return AutoDownload.SKIP
     val comparison = compareVersions(source.version, target.version)
     if (comparison < 0) return AutoDownload.FETCH
     // Going back a version is safe only where nothing installed has to follow

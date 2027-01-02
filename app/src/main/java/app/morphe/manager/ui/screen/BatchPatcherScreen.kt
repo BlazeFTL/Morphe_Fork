@@ -483,8 +483,7 @@ fun BatchPatcherScreen(
                             autoDownloadSkip = viewModel.autoDownloadSkip(item),
                             onSelectApk = { viewModel.beginApkChoice(item) },
                             onToggleExcluded = { viewModel.toggleExcluded(item.id) },
-                            onForceVersion = { viewModel.forceVersion(item.id) },
-                            onAcceptSignature = { viewModel.acceptUnverifiedSignature(item.id) },
+                            onAccept = { viewModel.accept(item) },
                             onDeselectOtherVersions = { viewModel.deselectOtherVersions(item) },
                             // Asked only where mounting is possible at all, since nothing else has a choice
                             onChooseTarget = { targetItem = item }.takeIf { viewModel.canMount },
@@ -493,7 +492,7 @@ fun BatchPatcherScreen(
                             // to choose from until an APK resolves either, the patch list is scoped
                             // to its exact version
                             onEditPatches = item.source
-                                ?.takeIf { useExpertMode || item.selectedByHand }
+                                ?.takeIf { !item.isApkInQuestion && (useExpertMode || item.selectedByHand) }
                                 ?.let { { viewModel.beginEdit(item) } },
                             onShowChangelog = updateChangelogs[item.id]?.let {
                                 { onOpen(Screen.Changelog(it.request)) }
@@ -704,8 +703,7 @@ private fun BatchItemCard(
     autoDownloadSkip: AutoDownload?,
     onSelectApk: () -> Unit,
     onToggleExcluded: () -> Unit,
-    onForceVersion: () -> Unit,
-    onAcceptSignature: () -> Unit,
+    onAccept: () -> Unit,
     onDeselectOtherVersions: () -> Unit,
     onChooseTarget: (() -> Unit)? = null,
     onEditPatches: (() -> Unit)? = null,
@@ -788,8 +786,7 @@ private fun BatchItemCard(
                 item = item.takeIf { editable && !excluded },
                 onSelectApk = onSelectApk,
                 onEditPatches = onEditPatches,
-                onForceVersion = onForceVersion,
-                onAcceptSignature = onAcceptSignature,
+                onAccept = onAccept,
                 onDeselectOtherVersions = onDeselectOtherVersions
             )
             ResultNotice(item = item.takeUnless { editable }, onShowError = onShowError)
@@ -968,8 +965,7 @@ private fun QueuedNotices(
     item: BatchPatchItem?,
     onSelectApk: () -> Unit,
     onEditPatches: (() -> Unit)?,
-    onForceVersion: () -> Unit,
-    onAcceptSignature: () -> Unit,
+    onAccept: () -> Unit,
     onDeselectOtherVersions: () -> Unit
 ) = Column(modifier = Modifier.padding(horizontal = Defaults.SpaceLarge)) {
     FoldingContent(item?.takeIf { it.state.needsAttention }) { blocked ->
@@ -984,13 +980,13 @@ private fun QueuedNotices(
                     onEditPatches?.let { NoticeAction(stringResource(R.string.batch_patch_edit_patches), it) }
 
                 BatchItemState.VERSION_MISMATCH ->
-                    NoticeAction(stringResource(R.string.batch_patch_force_version), onForceVersion)
+                    NoticeAction(stringResource(R.string.batch_patch_force_version), onAccept)
 
-                // The same wording the single-app flow answers this very question with
-                BatchItemState.UNVERIFIED_SIGNATURE -> NoticeAction(
-                    stringResource(R.string.home_dialog_unsupported_version_dialog_proceed),
-                    onAcceptSignature
-                )
+                // The same wording the single-app flow answers these very questions with
+                BatchItemState.FOREIGN_ABI,
+                BatchItemState.SPLIT_ARCHIVE,
+                BatchItemState.UNVERIFIED_SIGNATURE ->
+                    NoticeAction(stringResource(R.string.home_dialog_unsupported_version_dialog_proceed), onAccept)
 
                 else -> null
             }
@@ -1113,6 +1109,10 @@ private fun blockerText(item: BatchPatchItem): String? = when (item.state) {
         item.version.orEmpty()
     )
 
+    BatchItemState.FOREIGN_ABI -> stringResource(R.string.batch_patch_foreign_abi, item.message.orEmpty())
+
+    BatchItemState.SPLIT_ARCHIVE -> stringResource(R.string.batch_patch_split_archive)
+
     BatchItemState.UNVERIFIED_SIGNATURE -> stringResource(
         if (item.brokenSignature) R.string.home_invalid_signature_broken_badge
         else R.string.home_invalid_signature_badge
@@ -1164,6 +1164,8 @@ private fun BatchStateBadge(state: BatchItemState) {
         BatchItemState.EXCLUDED -> R.string.excluded to SemanticTone.Neutral
         BatchItemState.NEEDS_APK -> R.string.batch_patch_state_no_apk to SemanticTone.Error
         BatchItemState.VERSION_MISMATCH -> R.string.version to SemanticTone.Warning
+        BatchItemState.FOREIGN_ABI -> R.string.home_app_info_cpu_arch to SemanticTone.Warning
+        BatchItemState.SPLIT_ARCHIVE -> R.string.patcher_field_split to SemanticTone.Warning
         BatchItemState.UNVERIFIED_SIGNATURE -> R.string.home_unverified to SemanticTone.Warning
 
         BatchItemState.NO_PATCHES -> R.string.batch_patch_state_no_patches to SemanticTone.Error

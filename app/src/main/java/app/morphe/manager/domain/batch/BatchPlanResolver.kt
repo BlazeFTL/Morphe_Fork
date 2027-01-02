@@ -5,7 +5,6 @@
 
 package app.morphe.manager.domain.batch
 
-import android.os.Build
 import android.util.Log
 import app.morphe.manager.data.platform.Filesystem
 import app.morphe.manager.data.room.apps.installed.InstallType
@@ -14,12 +13,12 @@ import app.morphe.manager.data.room.apps.installed.reinstallsByMount
 import app.morphe.manager.data.room.apps.installed.trackingKey
 import app.morphe.manager.domain.apk.ApkArchitectureResolver
 import app.morphe.manager.domain.apk.ApkFormFactorResolver
-import app.morphe.manager.domain.apk.ApkSignatureCheck
+import app.morphe.manager.domain.apk.ApkProblem
 import app.morphe.manager.domain.apk.AppDataResolver
 import app.morphe.manager.domain.apk.AppDataSource
 import app.morphe.manager.domain.apk.LocalApkSources
 import app.morphe.manager.domain.apk.PM
-import app.morphe.manager.domain.apk.apkSignatureCheck
+import app.morphe.manager.domain.apk.apkFileProblems
 import app.morphe.manager.domain.bundles.AppPatchUpdateChecker
 import app.morphe.manager.domain.bundles.AppVersionCatalog
 import app.morphe.manager.domain.bundles.BundledAppTarget
@@ -54,7 +53,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -86,10 +89,9 @@ internal suspend fun BatchApkSource.formFactor() = when (this) {
  * Turns a list of package names into a runnable batch plan.
  *
  * Every decision the interactive flow would ask the user about is resolved here into an item
- * state instead: a missing APK becomes [BatchItemState.NEEDS_APK], an unsupported version
- * becomes [BatchItemState.VERSION_MISMATCH], and an APK signed by someone the bundles do not
- * vouch for becomes [BatchItemState.UNVERIFIED_SIGNATURE]. The queue itself then runs without
- * prompts.
+ * state instead. A missing APK or one of another app becomes [BatchItemState.NEEDS_APK], and an
+ * unsupported version [BatchItemState.VERSION_MISMATCH]. Anything else wrong with the APK becomes
+ * one of the states [BatchItemState.questionsApk] names. The queue itself then runs without prompts.
  */
 class BatchPlanResolver(
     private val patchBundleRepository: PatchBundleRepository,
@@ -132,8 +134,8 @@ class BatchPlanResolver(
      *   the one the app is installed with, see [mountsByDefault].
      * @param compatibleVersions Versions the sources cover for the app, passed in when the whole
      *   plan already read them; looked up here otherwise.
-     * @param allowUnverifiedSignature Set once the user has accepted an APK whose signing
-     *   certificate no bundle vouches for, so the same file is not questioned twice.
+     * @param accepted The states the user chose to patch the app despite, so the same file is not
+     *   questioned twice.
      * @param chosenBundleUid The one source simple mode was told to patch the app from.
      */
     suspend fun resolve(
@@ -141,8 +143,7 @@ class BatchPlanResolver(
         useMount: Boolean? = null,
         attachedFile: File? = null,
         compatibleVersions: List<BundledAppTarget>? = null,
-        allowIncompatible: Boolean = false,
-        allowUnverifiedSignature: Boolean = false,
+        accepted: Set<BatchItemState> = emptySet(),
         preferInstalled: Boolean = false,
         chosenBundleUid: Int? = null
     ): BatchPatchItem = withContext(Dispatchers.IO) {
@@ -164,43 +165,46 @@ class BatchPlanResolver(
             null
         }
 
-        /** Blocks the item without a source, which is every reason it has to be replaced. */
-        fun unusable(state: BatchItemState, message: String? = null) = BatchPatchItem(
+        /** Blocks the item before anything is resolved for it, without a [source] where it has to be replaced. */
+        fun unresolved(
+            state: BatchItemState,
+            source: BatchApkSource? = null,
+            message: String? = null,
+            brokenSignature: Boolean = false
+        ) = BatchPatchItem(
             target = target,
             appName = appName,
-            source = null,
+            source = source,
             selection = emptyMap(),
             options = emptyMap(),
             bundles = emptyList(),
             state = state,
             useMount = mount,
-            message = message
+            message = message,
+            brokenSignature = brokenSignature
         )
 
-        if (source == null) return@withContext unusable(BatchItemState.NEEDS_APK)
+        if (source == null) return@withContext unresolved(BatchItemState.NEEDS_APK)
 
-        if (attached != null) {
-            if (attached.packageName != null && attached.packageName != packageName) {
-                return@withContext unusable(BatchItemState.NEEDS_APK, attached.packageName)
-            }
+        // The file is kept where it can be accepted, or the user would have to download the very
+        // same APK again to get there
+        fun blockedBy(problem: ApkProblem.OfFile) = when (problem) {
+            is ApkProblem.WrongPackage ->
+                unresolved(BatchItemState.NEEDS_APK, message = problem.actualPackage)
 
-            val signature = attached.signatureCheckFor(packageName)
-            if (!allowUnverifiedSignature && signature != ApkSignatureCheck.ACCEPTED) {
-                // The file is kept rather than dropped: accepting it is one tap away, and the
-                // user would otherwise have to download the very same APK again to get there
-                return@withContext BatchPatchItem(
-                    target = target,
-                    appName = appName,
-                    source = source,
-                    selection = emptyMap(),
-                    options = emptyMap(),
-                    bundles = emptyList(),
-                    state = BatchItemState.UNVERIFIED_SIGNATURE,
-                    useMount = mount,
-                    brokenSignature = signature == ApkSignatureCheck.BROKEN
-                )
-            }
+            is ApkProblem.ForeignAbi ->
+                unresolved(BatchItemState.FOREIGN_ABI, source, message = problem.apkAbis.joinToString())
+
+            is ApkProblem.SplitArchive -> unresolved(BatchItemState.SPLIT_ARCHIVE, source)
+
+            is ApkProblem.InvalidSignature ->
+                unresolved(BatchItemState.UNVERIFIED_SIGNATURE, source, brokenSignature = problem.isBroken)
         }
+
+        fileProblems(packageName, source, attached)
+            .map { blockedBy(it) }
+            .firstOrNull { it.state !in accepted }
+            ?.let { return@withContext it }
 
         buildItem(
             target = target,
@@ -209,8 +213,32 @@ class BatchPlanResolver(
             useMount = mount,
             compatibleVersions = compatibleVersions
                 ?: versionCatalog.loadedCompatibleVersions()[packageName].orEmpty(),
-            allowIncompatible = allowIncompatible,
+            allowIncompatible = BatchItemState.VERSION_MISMATCH in accepted,
             chosenBundleUid = chosenBundleUid
+        )
+    }
+
+    /**
+     * What is wrong with the file of [source], read into [attached] where the user gave it. An
+     * installed app is taken as it is, since it runs here already.
+     */
+    private suspend fun fileProblems(
+        packageName: String,
+        source: BatchApkSource,
+        attached: AttachedApk?
+    ): Flow<ApkProblem.OfFile> {
+        val file = when (source) {
+            is BatchApkSource.Installed -> return emptyFlow()
+            is BatchApkSource.SavedOriginal -> source.file
+            is BatchApkSource.UserFile -> source.file
+        }
+        return apkFileProblems(
+            file = file,
+            packageName = attached?.packageName,
+            expectedPackage = packageName,
+            metadata = patchBundleRepository.awaitSnapshot().appMetadata[packageName],
+            isSaved = source is BatchApkSource.SavedOriginal,
+            certificates = { attached?.signatureHashes }
         )
     }
 
@@ -257,59 +285,50 @@ class BatchPlanResolver(
     /**
      * Rebuilds an existing item against a newly attached APK. A forced item stays runnable after
      * swapping its APK, so the user does not have to confirm the same version warning twice, and
-     * keeps the patches that came with it. The new file has its signature checked afresh.
+     * keeps the patches that came with it. The new file itself is checked afresh.
      */
     suspend fun reattach(item: BatchPatchItem, file: File): BatchPatchItem =
-        reresolve(item, attachedFile = file, acceptSignature = false)
+        reresolve(item, attachedFile = file, accepted = item.acceptedForAnyApk())
 
     /**
      * Re-resolves an app against the APK the user picked among those on the device. Only the
      * order of preference changes: the file itself is still discovered the usual way.
      */
     suspend fun useSource(item: BatchPatchItem, preferInstalled: Boolean): BatchPatchItem =
-        reresolve(item, attachedFile = null, preferInstalled = preferInstalled, acceptSignature = false)
+        reresolve(item, attachedFile = null, preferInstalled = preferInstalled, accepted = item.acceptedForAnyApk())
+
+    /** What the user accepted apart from the APK itself, which holds for any other APK of the app. */
+    private fun BatchPatchItem.acceptedForAnyApk() = accepted.filterNotTo(mutableSetOf()) { it.questionsApk }
 
     /**
-     * Re-resolves an app the user accepted an unsupported version for, this time keeping the
-     * patches that declare a different version.
+     * Re-resolves an app the user chose to patch despite the state it is in. Its file is reused
+     * rather than asked for again, so accepting costs a tap instead of a second download.
      */
-    suspend fun forceVersion(item: BatchPatchItem): BatchPatchItem =
-        reresolve(item, forceVersion = true)
-
-    /**
-     * Re-resolves an app whose attached APK the user accepted despite its unknown signing
-     * certificate. The file is reused rather than asked for again, so accepting costs a tap
-     * instead of a second download.
-     */
-    suspend fun acceptUnverifiedSignature(item: BatchPatchItem): BatchPatchItem =
-        reresolve(item, acceptSignature = true)
+    suspend fun accept(item: BatchPatchItem): BatchPatchItem =
+        reresolve(item, accepted = item.accepted + item.state)
 
     /**
      * Re-resolves an app against sources that changed under it, keeping every choice the user
-     * made on it: the attached file or the installed app, a forced version, an accepted
-     * signature, the source it is patched from, the install target.
+     * made on it: the attached file or the installed app, the accepted warnings, the source it is
+     * patched from, the install target.
      */
-    suspend fun refresh(item: BatchPatchItem): BatchPatchItem =
-        reresolve(item, preferInstalled = item.source is BatchApkSource.Installed)
+    suspend fun refresh(item: BatchPatchItem): BatchPatchItem = reresolve(item)
 
     /** Resolves [item] again, carrying over the choices the caller does not override. */
     private suspend fun reresolve(
         item: BatchPatchItem,
         attachedFile: File? = (item.source as? BatchApkSource.UserFile)?.file,
-        preferInstalled: Boolean = false,
-        forceVersion: Boolean = item.forceVersionMismatch,
-        acceptSignature: Boolean = item.forceUnverifiedSignature
+        preferInstalled: Boolean = item.source is BatchApkSource.Installed,
+        accepted: Set<BatchItemState> = item.accepted
     ): BatchPatchItem = resolve(
         target = item.target,
         useMount = item.useMount,
         attachedFile = attachedFile,
-        allowIncompatible = forceVersion,
-        allowUnverifiedSignature = acceptSignature,
+        accepted = accepted,
         preferInstalled = preferInstalled,
         chosenBundleUid = item.chosenBundleUid
     ).copy(
-        forceVersionMismatch = forceVersion,
-        forceUnverifiedSignature = acceptSignature,
+        accepted = accepted,
         chosenBundleUid = item.chosenBundleUid
     )
 
@@ -586,11 +605,6 @@ class BatchPlanResolver(
             signatureHashes = pm.getApkFileSignatureHashes(apk)
         )
     }
-
-    private suspend fun AttachedApk.signatureCheckFor(packageName: String) = apkSignatureCheck(
-        sdkInt = Build.VERSION.SDK_INT,
-        declared = patchBundleRepository.awaitSnapshot().appMetadata[packageName]?.signatures
-    ) { signatureHashes }
 
     /**
      * Source priority for unattended runs: the saved original first because it is known to be

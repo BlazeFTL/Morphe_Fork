@@ -659,21 +659,23 @@ class BatchPatcherViewModel(
     fun setInstallTarget(itemId: String, useMount: Boolean) = coordinator.setInstallTarget(itemId, useMount)
 
     /**
-     * Accepts an unsupported version. Confirmed with a message because the card only drops its
-     * notice, which does not say what was just taken on.
+     * Has [item] patched despite the warning on its card. Confirmed with a message because the card
+     * only drops its notice, which does not say what was just taken on. An app with another warning
+     * to answer is not queued yet, so its card speaks for itself.
      */
-    fun forceVersion(itemId: String) {
-        coordinator.forceVersion(itemId)
-        messages.show(R.string.batch_patch_force_version_done)
-    }
-
-    /**
-     * Accepts an APK signed by someone the sources do not vouch for. Confirmed with a message for
-     * the same reason as [forceVersion].
-     */
-    fun acceptUnverifiedSignature(itemId: String) {
-        coordinator.acceptUnverifiedSignature(itemId)
-        messages.show(R.string.batch_patch_accept_signature_done)
+    fun accept(item: BatchPatchItem) {
+        val resolution = coordinator.accept(item.id, item.state) ?: return
+        viewModelScope.launch {
+            resolution.join()
+            if (state.value?.items?.firstOrNull { it.id == item.id }?.state != BatchItemState.READY) return@launch
+            messages.show(
+                when (item.state) {
+                    BatchItemState.FOREIGN_ABI -> R.string.batch_patch_accept_foreign_abi_done
+                    BatchItemState.UNVERIFIED_SIGNATURE -> R.string.batch_patch_accept_signature_done
+                    else -> R.string.batch_patch_force_version_done
+                }
+            )
+        }
     }
 
     /** Deselects what [item] has picked for other versions of the app, as the editor would. */

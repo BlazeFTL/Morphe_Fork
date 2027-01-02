@@ -161,6 +161,29 @@ class BatchApkAutoDownloadTest {
     }
 
     @Test
+    fun `an APK of the wrong kind is swapped whatever its version`() {
+        listOf(BatchItemState.FOREIGN_ABI, BatchItemState.SPLIT_ARCHIVE).forEach { state ->
+            val current = item(state, source = saved("20.0"))
+
+            assertTrue(current.autoDownloadWanted(target("20.0"), canVerifySignature = true))
+            assertTrue(current.autoDownloadWanted(null, canVerifySignature = true))
+            // The signature of what comes in its place still has to be checked
+            assertEquals(AutoDownload.UNVERIFIABLE, current.autoDownload(target("20.0"), canVerifySignature = false))
+        }
+    }
+
+    @Test
+    fun `an APK accepted for another device is left alone`() {
+        val current = item(
+            BatchItemState.READY,
+            source = saved("19.0"),
+            accepted = setOf(BatchItemState.FOREIGN_ABI)
+        )
+
+        assertFalse(current.autoDownloadWanted(target("20.0"), canVerifySignature = true))
+    }
+
+    @Test
     fun `an app with nothing to gain from a download is left alone`() {
         val behind = saved("19.0")
 
@@ -178,7 +201,11 @@ class BatchApkAutoDownloadTest {
 
     @Test
     fun `a version accepted despite the patches is left alone`() {
-        val current = item(BatchItemState.READY, source = saved("19.0"), forceVersionMismatch = true)
+        val current = item(
+            BatchItemState.READY,
+            source = saved("19.0"),
+            accepted = setOf(BatchItemState.VERSION_MISMATCH)
+        )
 
         assertFalse(current.autoDownloadWanted(target("20.0"), canVerifySignature = true))
     }
@@ -247,7 +274,7 @@ class BatchApkAutoDownloadTest {
         state: BatchItemState,
         source: BatchApkSource? = null,
         selectionEdited: Boolean = false,
-        forceVersionMismatch: Boolean = false,
+        accepted: Set<BatchItemState> = emptySet(),
         bundleUids: List<Int> = emptyList(),
         chosenBundleUid: Int? = null,
         useMount: Boolean = false,
@@ -265,7 +292,7 @@ class BatchApkAutoDownloadTest {
         state = state,
         useMount = useMount,
         selectionEdited = selectionEdited,
-        forceVersionMismatch = forceVersionMismatch,
+        accepted = accepted,
         chosenBundleUid = chosenBundleUid,
         versionTargets = versionTargets
     )

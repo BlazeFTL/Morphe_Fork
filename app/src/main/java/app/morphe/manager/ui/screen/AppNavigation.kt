@@ -314,6 +314,8 @@ private fun EntryProviderScope<Screen>.runSteps(
         // Held as the page leaves, by when the run may have been given up
         val request = rememberLatest(flow.apkRequest)
         RunProblemScreen(
+            packageName = step.packageName,
+            appName = step.appName,
             problem = step.problem,
             onPickAnother = { pickers.pickFile(flow) },
             // A run for any app has no app to look an APK up for

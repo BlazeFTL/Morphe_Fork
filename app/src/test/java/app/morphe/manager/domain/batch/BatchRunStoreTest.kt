@@ -69,7 +69,11 @@ class BatchRunStoreTest {
             installOutcome = BatchInstallOutcome.INSTALLED,
             installedPackageName = "app.copy"
         )
-        val failed = item("app.two", BatchItemState.FAILED).copy(message = "Out of memory", failedPatch = "Theme")
+        val failed = item("app.two", BatchItemState.FAILED).copy(
+            message = "Out of memory",
+            failedPatch = "Theme",
+            accepted = setOf(BatchItemState.FOREIGN_ABI, BatchItemState.VERSION_MISMATCH)
+        )
         val finished = run(BatchPhase.FINISHED, patched, failed).copy(autoInstallStarted = true)
 
         val read = assertNotNull(nextProcessAfter(finished))

@@ -10,13 +10,13 @@ import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.navigation3.runtime.NavKey
 import app.morphe.manager.BuildConfig
+import app.morphe.manager.domain.apk.ApkProblem
 import app.morphe.manager.domain.batch.BatchTarget
 import app.morphe.manager.domain.installer.InstallerManager
 import app.morphe.manager.domain.manager.Category
 import app.morphe.manager.domain.selection.CopyTarget
 import app.morphe.manager.domain.selection.SelectionCopy
 import app.morphe.manager.patcher.progress.PatchRunReport
-import app.morphe.manager.ui.model.ApkProblem
 import app.morphe.manager.ui.model.CategoryTarget
 import app.morphe.manager.ui.model.ChangelogRequest
 import app.morphe.manager.ui.model.ConflictAnswer
@@ -275,8 +275,12 @@ sealed interface Screen : NavKey {
         override val queue: BatchPatcher? get() = null
     }
 
-    /** The [problem] a run of one app has come upon. */
-    data class RunProblem(val problem: ApkProblem) : RunStep {
+    /** The [problem] a run of the app [packageName] has come upon. */
+    data class RunProblem(
+        val packageName: String,
+        val appName: String,
+        val problem: ApkProblem
+    ) : RunStep {
         override val queue: BatchPatcher? get() = null
     }
 

@@ -9,7 +9,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.StatFs
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -47,10 +46,10 @@ import app.morphe.manager.ui.model.*
 import app.morphe.manager.ui.model.navigation.PatcherInput
 import app.morphe.manager.ui.model.navigation.Screen
 import app.morphe.manager.util.*
-import app.morphe.patcher.apk.SplitArchive
 import app.morphe.patcher.patch.AppTarget
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.firstOrNull
 
 /** Free storage below which patching is warned against before it starts. */
 const val LOW_DISK_SPACE_THRESHOLD_BYTES = 1_000_000_000L
@@ -171,6 +170,9 @@ class PatchFlow(
 
     // The APK the run has, whose file is the flow's to delete until the patcher takes it over
     private var heldApp: SelectedApp? = null
+
+    // What is wrong with the held APK that the user chose to patch it despite
+    private var acceptedProblems = emptySet<ApkProblem>()
 
     // The patching held back by a question until the user answers it
     private var pendingPatchAction: (suspend () -> Unit)? = null
@@ -295,7 +297,7 @@ class PatchFlow(
         val versions = versionsOf(packageName).offered()
         val allIncompatible = versions.isNotEmpty() && versions.none { it.installableOnDevice() }
         if (allIncompatible) {
-            showProblem(ApkProblem.NoCompatibleVersions(packageName, appNameFor(packageName)))
+            showProblem(packageName, ApkProblem.NoCompatibleVersions)
             return
         }
 
@@ -464,6 +466,7 @@ class PatchFlow(
     private fun hold(app: SelectedApp) {
         if (app != heldApp) heldApp?.discard()
         heldApp = app
+        acceptedProblems = emptySet()
     }
 
     /**
@@ -527,11 +530,7 @@ class PatchFlow(
      */
     fun useInstalledApp(item: InstalledAppPickerItem) {
         session = session?.copy(appName = item.label)
-        takeApk({ copyOfInstalled(item.packageName, item.info) }) { app ->
-            // Only unpatched installs are listed - skip the file checks.
-            // Version/versionCode check still runs via processSelectedApp.
-            processSelectedApp(app, skipFileChecks = true)
-        }
+        takeApk({ copyOfInstalled(item.packageName, item.info) }, ::processSelectedApp)
     }
 
     /** Starts a run of its own for the APK at [uri], which another app shared. */
@@ -542,9 +541,7 @@ class PatchFlow(
         // A file shared to the app starts a run of its own, and so does one that comes back to the
         // app after the system had ended it
         if (session == null) session = sessionForAnyApp(name = "")
-        takeApk({ apkAt(uri) }) { app ->
-            processSelectedApp(app, apkCertificates = pickedApk?.certificates)
-        }
+        takeApk({ apkAt(uri) }, ::processSelectedApp)
     }
 
     /** The APK at [uri], null where it is no APK to patch. */
@@ -577,12 +574,28 @@ class PatchFlow(
                 val app = withContext(Dispatchers.IO) { apks.useSaved(packageName, saved) }
                 if (app == null) messages.show(R.string.home_app_info_repatch_no_original_apk)
                 app
-            }
-        ) { app ->
-            // Saved file may be signed with our keystore - skip signature check.
-            // Version/versionCode check still runs via processSelectedApp.
-            processSelectedApp(app, skipFileChecks = true)
-        }
+            },
+            proceed = ::processSelectedApp
+        )
+    }
+
+    /**
+     * What is wrong with the file of [selectedApp], short of what the user has accepted. An app copied
+     * from the device runs on it, however it is packed and signed.
+     */
+    private suspend fun fileProblemOf(selectedApp: SelectedApp): ApkProblem? {
+        if (selectedApp !is SelectedApp.Local || selectedApp.fromInstalledDevice) return null
+
+        val knownCertificates = pickedApk?.takeIf { it.app == selectedApp }?.certificates
+        return apkFileProblems(
+            file = selectedApp.file,
+            packageName = selectedApp.packageName,
+            expectedPackage = session?.packageName,
+            metadata = patchBundleRepository.awaitSnapshot().appMetadata[selectedApp.packageName],
+            // Any other file is a copy made for the run
+            isSaved = !selectedApp.temporary,
+            certificates = { knownCertificates ?: apks.certificates(selectedApp.file) }
+        ).firstOrNull { it !in acceptedProblems }
     }
 
     /**
@@ -590,80 +603,11 @@ class PatchFlow(
      *
      * This function only answers: "do any patches EXIST for this APK?"
      * The include/selection logic is handled in [startPatchingWithApp].
-     *
-     * @param skipFileChecks Skips the checks of the picked file itself: its ABIs, split format and
-     *   signature.
-     * @param abiAccepted The user chose to patch the file although the device runs none of its ABIs.
-     * @param apkCertificates Certificate fingerprints of the file, when the pass that loaded it
-     *   already read them, see [ApkLoadResult.Success.certificates].
      */
-    private suspend fun processSelectedApp(
-        selectedApp: SelectedApp,
-        skipFileChecks: Boolean = false,
-        abiAccepted: Boolean = false,
-        apkCertificates: Set<String>? = null
-    ) {
-        val appName = session?.appName.orEmpty()
-        // Validate package name if expected (known-app flow sets the session's package)
-        val expectedPackage = session?.packageName
-        if (expectedPackage != null && selectedApp.packageName != expectedPackage) {
-            // The run goes on with another file, so it is kept until the user goes back from it
-            showProblem(ApkProblem.WrongPackage(expectedPackage, appName, actualPackage = selectedApp.packageName))
+    private suspend fun processSelectedApp(selectedApp: SelectedApp) {
+        fileProblemOf(selectedApp)?.let { problem ->
+            showProblem(session?.packageName ?: selectedApp.packageName, problem)
             return
-        }
-
-        // Native code the device cannot run fails the install only after the whole run, so it is
-        // asked about before anything else of the file. Still allowed, as the app may be meant
-        // for another device
-        if (selectedApp is SelectedApp.Local && !skipFileChecks && !abiAccepted) {
-            val foreignAbis = ApkArchitectureResolver.abisForeignToDevice(selectedApp.file)
-            if (foreignAbis.isNotEmpty()) {
-                showProblem(
-                    ApkProblem.ForeignAbi(
-                        packageName = selectedApp.packageName,
-                        appName = appName,
-                        apkAbis = foreignAbis,
-                        deviceAbis = Build.SUPPORTED_ABIS.toList()
-                    )
-                )
-                return
-            }
-        }
-
-        // Warn when the selected file is a split APK while the bundle requires a full APK.
-        // This must happen BEFORE signature verification - split archives (.apkm/.apks/.xapk)
-        // are not valid APKs so PackageManager cannot read their signature, which would cause
-        // a false "invalid signature" warning instead of the correct "split APK" one.
-        if (selectedApp is SelectedApp.Local && !skipFileChecks) {
-            val requiredApkFileType = appMetadata[selectedApp.packageName]?.apkFileType
-
-            val isSplitFile = SplitArchive.isSplitArchive(selectedApp.file)
-
-            if (isSplitFile && requiredApkFileType?.isApk == true && requiredApkFileType.isRequired) {
-                showProblem(ApkProblem.SplitArchive(selectedApp.packageName, appName))
-                return
-            }
-
-            // Verify APK signature against the expected signatures declared in the patch bundle.
-            // GET_SIGNING_CERTIFICATES (API 28+) is required for reliable archive signature reads.
-            // On Android 8-10 the legacy GET_SIGNATURES path cannot read signatures from
-            // archive files correctly, so we skip verification there to avoid false-blocking users.
-            val declared = appMetadata[selectedApp.packageName]?.signatures
-            var certificates = emptySet<String>()
-            val signature = apkSignatureCheck(Build.VERSION.SDK_INT, declared) {
-                (apkCertificates ?: apks.certificates(selectedApp.file)).also { certificates = it }
-            }
-            if (signature != ApkSignatureCheck.ACCEPTED) {
-                showProblem(
-                    ApkProblem.InvalidSignature(
-                        packageName = selectedApp.packageName,
-                        appName = appName,
-                        expectedCertificates = declared.orEmpty(),
-                        apkCertificates = certificates
-                    )
-                )
-                return
-            }
         }
 
         // Get scoped bundles for this APK (package + version).
@@ -703,7 +647,7 @@ class PatchFlow(
         // Note: experimental versions are compatible (they pass the version check) but show an
         // additional "Experimental" badge in the warning.
         if (support.isMismatch) {
-            showProblem(unsupportedVersion(selectedApp, support.isExperimental))
+            showProblem(selectedApp.packageName, unsupportedVersion(selectedApp, support.isExperimental))
             return
         }
 
@@ -721,8 +665,9 @@ class PatchFlow(
                     selectedApp.packageName in prefs.experimentalVersionsConfirmed.get()
             if (!confirmed) {
                 showProblem(
+                    selectedApp.packageName,
                     if (isExperimentalModeEnabled) {
-                        ApkProblem.ExperimentalVersion(selectedApp.packageName, appName)
+                        ApkProblem.ExperimentalVersion
                     } else {
                         unsupportedVersion(selectedApp, isExperimental = true)
                     }
@@ -753,8 +698,6 @@ class PatchFlow(
             .let { all -> all.filter { it.bundleUid == chosenBundleUid }.ifEmpty { all } }
 
         return ApkProblem.UnsupportedVersion(
-            packageName = selectedApp.packageName,
-            appName = session?.appName.orEmpty(),
             version = selectedApp.version ?: "unknown",
             versionCode = selectedApp.versionCode,
             recommendedVersion = offered.recommended(),
@@ -763,28 +706,29 @@ class PatchFlow(
         )
     }
 
-    /** Puts the run on hold for [problem], whose screen decides how it goes on. */
-    private fun showProblem(problem: ApkProblem) = advanceTo(Screen.RunProblem(problem))
+    /** Puts the run for [packageName] on hold for [problem], whose screen decides how it goes on. */
+    private fun showProblem(packageName: String, problem: ApkProblem) =
+        advanceTo(Screen.RunProblem(packageName, session?.appName.orEmpty(), problem))
 
     /**
-     * User chose to patch the held APK despite [problem]. An unsupported version patches with the
-     * patches that declare other versions, while an experimental one is supported and only
-     * flagged as such in the patch bundle.
+     * User chose to patch the held APK despite [problem], which goes on with the checks after it. An
+     * unsupported version patches with the patches that declare other versions, while an experimental
+     * one is supported and only flagged as such in the patch bundle.
      */
     fun proceedDespite(problem: ApkProblem) = moveOn {
         val app = heldApp ?: return@moveOn
         when (problem) {
-            is ApkProblem.SplitArchive -> processSelectedApp(app, skipFileChecks = true)
-            is ApkProblem.ForeignAbi -> processSelectedApp(app, abiAccepted = true)
-            // Skips the remaining checks (version, bundle) and routes directly to patching
-            is ApkProblem.InvalidSignature -> startPatchingInPatchMode(app)
+            // Neither leaves anything to patch
+            is ApkProblem.NoCompatibleVersions, is ApkProblem.WrongPackage -> Unit
+            is ApkProblem.OfFile -> {
+                acceptedProblems += problem
+                processSelectedApp(app)
+            }
             is ApkProblem.UnsupportedVersion -> startPatchingInPatchMode(app, allowIncompatible = true)
             is ApkProblem.ExperimentalVersion -> {
                 prefs.experimentalVersionsConfirmed.update(prefs.experimentalVersionsConfirmed.get() + app.packageName)
                 startPatchingInPatchMode(app)
             }
-            // Neither leaves anything to patch
-            is ApkProblem.NoCompatibleVersions, is ApkProblem.WrongPackage -> Unit
         }
     }
 

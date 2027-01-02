@@ -8,6 +8,8 @@ package app.morphe.manager.domain.batch
 import app.morphe.manager.util.PatchSelection
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class BatchPatchItemTest {
     private fun bundle(uid: Int, vararg otherVersions: String) = BatchBundleRef(
@@ -36,5 +38,14 @@ class BatchPatchItemTest {
         assertEquals(2, item.otherVersionPatchCount)
         assertEquals(mapOf(1 to setOf("Current", "Older")), item.selectionForVersion())
         assertEquals(0, item.copy(selection = mapOf(1 to setOf("Current"))).otherVersionPatchCount)
+    }
+
+    @Test
+    fun `an APK to be accepted stays in question while its app is left out`() {
+        val questioned = item(emptyMap()).copy(state = BatchItemState.FOREIGN_ABI)
+
+        assertTrue(questioned.isApkInQuestion)
+        assertTrue(questioned.excluded().isApkInQuestion)
+        assertFalse(item(emptyMap()).excluded().isApkInQuestion)
     }
 }

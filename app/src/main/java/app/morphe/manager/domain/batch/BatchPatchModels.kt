@@ -109,6 +109,12 @@ enum class BatchItemState {
     /** The source version is not covered by any enabled bundle. */
     VERSION_MISMATCH,
 
+    /** The APK has native code for other devices only, so what is built from it does not install here. */
+    FOREIGN_ABI,
+
+    /** The attached APK is split, where the bundles want a full one. */
+    SPLIT_ARCHIVE,
+
     /** The attached APK is not signed with a certificate the bundles declare for this app. */
     UNVERIFIED_SIGNATURE,
 
@@ -129,10 +135,13 @@ enum class BatchItemState {
     /** True when the item can be handed to the patcher as is. */
     val isRunnable get() = this == READY
 
+    /** True when the user is to accept the APK itself before anything else of the item is resolved. */
+    val questionsApk get() = this == FOREIGN_ABI || this == SPLIT_ARCHIVE || this == UNVERIFIED_SIGNATURE
+
     /** True when the item is blocked by something the user can fix on the preflight screen. */
     val needsAttention get() = when (this) {
-        NEEDS_APK, VERSION_MISMATCH, UNVERIFIED_SIGNATURE, NO_PATCHES, NO_SELECTION -> true
-        else -> false
+        NEEDS_APK, VERSION_MISMATCH, NO_PATCHES, NO_SELECTION -> true
+        else -> questionsApk
     }
 
     val isTerminal get() = this == SUCCEEDED || this == FAILED || this == CANCELLED
@@ -201,9 +210,10 @@ data class BatchBundleRef(
  *   more than one source is patched with all of them at once, exactly like the single-app flow.
  * @param useMount Whether the app is patched to be mounted over its stock install with root. It is
  *   the install target the patches declare their availability against, so it shapes the selection.
- * @param forceVersionMismatch Set when the user chose to patch despite an unsupported version.
- * @param forceUnverifiedSignature Set when the user chose to patch an APK whose signing certificate
- *   none of the bundles vouch for. Carried along so re-resolving the item does not ask again.
+ * @param message What [state] leaves open: the package of an APK of another app, the ABIs of one for
+ *   other devices, or why the run failed.
+ * @param accepted The states the user chose to patch the app despite. Carried along so re-resolving
+ *   the item does not ask again.
  * @param brokenSignature Set with [BatchItemState.UNVERIFIED_SIGNATURE] when no signature of the
  *   APK verifies at all, which points at a damaged file rather than another signer.
  * @param unreadableOptionPaths Path options planning left out because nothing can be read at
@@ -245,8 +255,7 @@ data class BatchPatchItem(
     @Transient val apkBuild: FormFactor? = null,
     /** The supported version the user turned down, see [versionStatus]. */
     val ignoredVersion: String? = null,
-    val forceVersionMismatch: Boolean = false,
-    val forceUnverifiedSignature: Boolean = false,
+    val accepted: Set<BatchItemState> = emptySet(),
     val brokenSignature: Boolean = false,
     /** The one source simple mode was told to patch this app from, null to use every source. */
     val chosenBundleUid: Int? = null,
@@ -271,6 +280,12 @@ data class BatchPatchItem(
     val configurationKey get() = target.id
 
     val patchCount get() = selection.values.sumOf { it.size }
+
+    /** Whether the user took an unsupported version, which brings in the patches made for others. */
+    val forceVersionMismatch get() = BatchItemState.VERSION_MISMATCH in accepted
+
+    /** Whether [source] is still to be accepted, which leaves no patches to choose from yet. */
+    val isApkInQuestion get() = (restoreState ?: state).questionsApk
 
     /** How many patches of [selection] are made for other versions of the app than [source]. */
     val otherVersionPatchCount

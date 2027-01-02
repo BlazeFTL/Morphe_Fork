@@ -111,8 +111,6 @@ internal fun createApkDownloadHelperRequest(
     webSearchUrl: String,
     fallbackWebUrl: String
 ): Intent {
-    val apkFileType = metadata?.apkFileType
-
     val versionCodes = compatible
         .filter { it.target.version == versionName }
         .flatMap { it.buildCodes.orEmpty() }
@@ -137,9 +135,8 @@ internal fun createApkDownloadHelperRequest(
             .distinct(),
         supportedAbis = Build.SUPPORTED_ABIS,
         formFactor = helperFormFactor(compatible, versionName),
-        fileType = apkFileType?.toHelperFileType(),
-        // Mirrors processSelectedApp - only a required plain APK rules split archives out
-        allowSplitArchive = !(apkFileType?.isApk == true && apkFileType.isRequired),
+        fileType = metadata?.apkFileType?.toHelperFileType(),
+        allowSplitArchive = metadata?.requiresFullApk != true,
         stockInstallRequired = stockInstallRequired,
         webSearchUrl = webSearchUrl,
         fallbackWebUrl = fallbackWebUrl

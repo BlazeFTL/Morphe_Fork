@@ -190,6 +190,7 @@ Neither prompt appears again. If you skipped the tour and want it later, start i
 | --- | --- |
 | The APK cannot be selected from Downloads | Move it to the root of your internal storage, or enable the [built-in file picker](file-picker.md) |
 | "Unsupported version" warning | You downloaded a different version than the one Morphe asked for. Download the exact version shown in step 2 |
+| "APK for another device" warning | The file is built for a CPU architecture your device does not run, so the patched app would not install. Download the build for your device's architecture |
 | "Split APK detected" warning | You downloaded a bundle (APKM / APKS / XAPK). A full APK gives the best results, pick another download on the website |
 | "Unverified APK" warning | The file does not match the expected signing certificate. Download it again from a trusted source |
 | Patching stops when you leave the app | Allow Morphe to run without battery restrictions in **Settings → Patcher → Battery optimization** |

@@ -15,8 +15,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import app.morphe.manager.R
+import app.morphe.manager.domain.apk.ApkProblem
 import app.morphe.manager.domain.manager.PreferencesManager
-import app.morphe.manager.ui.model.ApkProblem
 import app.morphe.manager.ui.screen.shared.*
 import app.morphe.manager.util.androidVersionName
 import com.composables.icons.materialsymbols.MaterialSymbols
@@ -27,12 +27,15 @@ import org.koin.compose.koinInject
  * What is wrong with an APK, or with patching the app on this device, set out as every failure is.
  * It warns where the run can go on despite the [problem], and is an error where it cannot.
  *
+ * @param packageName The app to patch, even where the APK turns out to be another one.
  * @param onPickAnother Has the user pick another file.
  * @param onDownloadAnother Shows where the right APK is downloaded, or null where nothing says that.
  * @param onProceed Goes on with the APK as it is.
  */
 @Composable
 fun RunProblemScreen(
+    packageName: String,
+    appName: String,
     problem: ApkProblem,
     onPickAnother: () -> Unit,
     onDownloadAnother: (() -> Unit)?,
@@ -47,7 +50,7 @@ fun RunProblemScreen(
 
     PageScaffold(
         header = null,
-        accentColor = rememberAppColor(problem.packageName),
+        accentColor = rememberAppColor(packageName),
         footer = {
             Column(verticalArrangement = Arrangement.spacedBy(Defaults.SpaceSmall)) {
                 AppButtons(
@@ -91,19 +94,19 @@ fun RunProblemScreen(
     ) {
         FailureDetails(
             status = problem.status(),
-            name = problem.appName,
-            message = problem.message(),
+            name = appName,
+            message = problem.message(appName),
             icon = {
                 AppIcon(
-                    packageName = problem.packageName,
+                    packageName = packageName,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
-                    placeholderGradientColors = rememberAppGradient(problem.packageName)
+                    placeholderGradientColors = rememberAppGradient(packageName)
                 )
             },
             tone = if (canProceed) SemanticTone.Warning else SemanticTone.Error,
             iconFraction = AppIconContentFraction,
-            details = problem.details()
+            details = problem.details(packageName)
         )
     }
 }
@@ -126,7 +129,7 @@ private fun ApkProblem.status(): String = stringResource(
 )
 
 @Composable
-private fun ApkProblem.message(): CharSequence = when (this) {
+private fun ApkProblem.message(appName: String): CharSequence = when (this) {
     is ApkProblem.NoCompatibleVersions -> {
         val deviceSdk = Build.VERSION.SDK_INT
         htmlStringResource(
@@ -165,7 +168,7 @@ private fun ApkProblem.message(): CharSequence = when (this) {
 }
 
 /** What the problem comes down to, such as the versions or keys it is about, null where it is said in full. */
-private fun ApkProblem.details(): (@Composable () -> Unit)? = when (this) {
+private fun ApkProblem.details(packageName: String): (@Composable () -> Unit)? = when (this) {
     is ApkProblem.WrongPackage -> {
         {
             ValueComparison(

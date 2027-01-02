@@ -543,6 +543,8 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_needs_apk">No APK available, attach a file</string>
     <string name="batch_patch_wrong_package">The attached file belongs to %s</string>
     <string name="batch_patch_version_mismatch">Version %s is not supported by the patches</string>
+    <string name="batch_patch_foreign_abi">This APK is built for %s, which this device cannot run</string>
+    <string name="batch_patch_split_archive">This is a split APK, while the patches work best with a full one</string>
     <string name="batch_patch_source_saved">Saved original</string>
     <string name="batch_patch_source_installed">Installed app</string>
     <string name="batch_patch_source_file">Attached file</string>
@@ -550,6 +552,7 @@ The patched app will not install here. Pick an APK built for this device instead
     <string name="batch_patch_force_version">Patch anyway</string>
     <string name="batch_patch_force_version_done">Queued anyway, the app may break</string>
     <string name="batch_patch_accept_signature_done">Queued anyway, APK not verified</string>
+    <string name="batch_patch_accept_foreign_abi_done">Queued anyway, APK for another device</string>
     <string name="batch_patch_apk_selected">APK selected</string>
     <string name="batch_patch_auto_download_stopped">Automatic APK downloads stopped</string>
     <string name="batch_patch_auto_download_stop">Stop downloads</string>

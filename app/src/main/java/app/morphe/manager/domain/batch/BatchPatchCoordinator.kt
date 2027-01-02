@@ -318,23 +318,14 @@ class BatchPatchCoordinator(
     }
 
     /**
-     * Accepts an unsupported version for one item, mirroring the single-app warning.
+     * Has one item patched despite the [warning] it is blocked by, mirroring the single-app warnings.
      *
-     * The item is resolved again rather than just flipped to runnable, because accepting the
-     * version is what brings in the patches that declare a different one. Without that the
-     * app would be patched with nothing but the universal patches.
+     * The item is resolved again rather than just flipped to runnable, because everything the run
+     * needs was left unresolved while the file was in question. Accepting a version also brings in
+     * the patches that declare a different one. Without them the app would be patched with nothing
+     * but the universal patches.
      */
-    fun forceVersion(itemId: String) =
-        reresolveItem(itemId, BatchItemState.VERSION_MISMATCH, resolver::forceVersion)
-
-    /**
-     * Accepts an APK the bundles do not vouch for, mirroring the single-app warning.
-     *
-     * The item is resolved again rather than just flipped to runnable, because everything the
-     * run needs was left unresolved while the file was in question.
-     */
-    fun acceptUnverifiedSignature(itemId: String) =
-        reresolveItem(itemId, BatchItemState.UNVERIFIED_SIGNATURE, resolver::acceptUnverifiedSignature)
+    fun accept(itemId: String, warning: BatchItemState) = reresolveItem(itemId, warning, resolver::accept)
 
     /**
      * Replaces what one queued app will be patched with, after the user edited it on the

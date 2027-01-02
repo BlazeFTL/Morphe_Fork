@@ -34,6 +34,8 @@ its card says so:
 | --- | --- | --- |
 | **No APK available, attach a file** | No saved original, and the installed app cannot be used | **Select APK** and pick where it comes from |
 | **Version ... is not supported by the patches** | This APK version is not covered by the patches | **Select APK** for a supported version, or **Patch anyway** |
+| **This APK is built for ..., which this device cannot run** | It has native code for other devices only, so the patched app would not install here | **Select APK** for the build this device runs, or **Proceed anyway** to patch it for another one |
+| **This is a split APK, while the patches work best with a full one** | The file is a bundle (APKM / APKS / XAPK) | **Select APK** for a full one, or **Proceed anyway** |
 | **This APK may not be the original** | Its signature is not the one the patches expect | **Select APK** for another file, or **Proceed anyway** |
 | **This APK may be damaged or incomplete** | Its signature check fails, most often after a broken download | **Select APK** for another file, or **Proceed anyway** |
 | **No patches available** | No enabled source has patches for this app | Enable a source, or exclude the app |

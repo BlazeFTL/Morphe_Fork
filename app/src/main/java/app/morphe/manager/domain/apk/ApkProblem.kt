@@ -3,42 +3,27 @@
  * https://github.com/MorpheApp/morphe-manager
  */
 
-package app.morphe.manager.ui.model
+package app.morphe.manager.domain.apk
 
 import app.morphe.manager.domain.bundles.BundledAppTarget
 import app.morphe.patcher.patch.AppTarget
 
-/** What stands in the way of patching the app [appName], most of it found in the APK picked for it. */
+/** What stands in the way of patching an app, most of it found in the APK picked for it. */
 sealed interface ApkProblem {
-    val packageName: String
-    val appName: String
+    /** A problem of the APK file itself, whatever its version, see [apkFileProblems]. */
+    sealed interface OfFile : ApkProblem
 
     /** Every version the sources cover needs a newer Android than the device has. */
-    data class NoCompatibleVersions(
-        override val packageName: String,
-        override val appName: String
-    ) : ApkProblem
+    data object NoCompatibleVersions : ApkProblem
 
     /** The APK is of another app, [actualPackage]. */
-    data class WrongPackage(
-        override val packageName: String,
-        override val appName: String,
-        val actualPackage: String
-    ) : ApkProblem
-
-    /** The APK is split, where the sources want a full one. */
-    data class SplitArchive(
-        override val packageName: String,
-        override val appName: String
-    ) : ApkProblem
+    data class WrongPackage(val actualPackage: String) : OfFile
 
     /** The APK has native code for [apkAbis] only, none of which [deviceAbis] includes. */
-    data class ForeignAbi(
-        override val packageName: String,
-        override val appName: String,
-        val apkAbis: List<String>,
-        val deviceAbis: List<String>
-    ) : ApkProblem
+    data class ForeignAbi(val apkAbis: List<String>, val deviceAbis: List<String>) : OfFile
+
+    /** The APK is split, where the sources want a full one. */
+    data object SplitArchive : OfFile
 
     /**
      * The signing certificate of the APK is not one the sources declare for the app.
@@ -47,12 +32,13 @@ sealed interface ApkProblem {
      * @param apkCertificates SHA-256 fingerprints of the certificates the APK verifies with.
      */
     data class InvalidSignature(
-        override val packageName: String,
-        override val appName: String,
         val expectedCertificates: Set<String>,
         val apkCertificates: Set<String>
-    ) : ApkProblem {
-        /** No signature of the APK verifies at all, which points at a damaged file, not another signer. */
+    ) : OfFile {
+        /**
+         * No signature of the APK verifies at all. Almost always a damaged file, or one picked
+         * before its download finished, which another download fixes.
+         */
         val isBroken: Boolean get() = apkCertificates.isEmpty()
     }
 
@@ -63,8 +49,6 @@ sealed interface ApkProblem {
      * @param isExperimental Whether the sources mark the version experimental, rather than leave it out.
      */
     data class UnsupportedVersion(
-        override val packageName: String,
-        override val appName: String,
         val version: String,
         val versionCode: Long?,
         val recommendedVersion: AppTarget?,
@@ -78,8 +62,5 @@ sealed interface ApkProblem {
     }
 
     /** The version of the APK is experimental, which the user has the sources offer. */
-    data class ExperimentalVersion(
-        override val packageName: String,
-        override val appName: String
-    ) : ApkProblem
+    data object ExperimentalVersion : ApkProblem
 }
