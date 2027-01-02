@@ -116,7 +116,8 @@ selected, next to **Reorder list**, **Select all** and **Cancel**. The bar at th
 **More** at its end holds the rest:
 
 - **Move to category** - while the list is grouped by categories.
-- **Reinstall** - for selected apps that are uninstalled but still have a saved patched APK.
+- **Reinstall** - installs the saved patched APKs of the selected apps again, also over the apps
+  still on the device. Apps without a saved APK and mounted apps are left out.
 - **Delete** - uninstalls the selected patched apps along with their data and deletes their saved
   patched and original APKs. Your patch selection and options are kept. To uninstall apps but
   keep their APKs, use the [saved APKs list](storage-and-saved-data.md#saved-apks).
