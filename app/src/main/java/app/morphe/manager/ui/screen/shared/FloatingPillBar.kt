@@ -8,7 +8,6 @@ package app.morphe.manager.ui.screen.shared
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -343,11 +342,11 @@ private fun SelectionIndicator(drag: IndicatorDrag, selected: Int, modifier: Mod
                 if (liquid) {
                     Modifier
                         .graphicsLayer { alpha = 1f - lensAlpha(motion.lift) }
-                        .glassFill(colors.container, CircleShape, density = GlassDensity.ACCENT, litEdge = true)
+                        .glassFill(colors.container, CircleShape, density = GlassDensity.ACCENT)
                 } else {
                     Modifier
                         .background(colors.container, CircleShape)
-                        .border(SelectedEdgeWidth, colors.border, CircleShape)
+                        .cardBorder(CardBorder.of(colors.border), CircleShape)
                 }
             )
     )
@@ -494,4 +493,3 @@ private val LensGrowth = 24.dp
 /** How wide a slot is where the names leave it the choice. */
 private val PillSlotWidth = 96.dp
 private val PillLabelPadding = 4.dp
-private val SelectedEdgeWidth = 1.dp
